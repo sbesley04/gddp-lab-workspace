@@ -5,7 +5,7 @@
 import { unzipSync, strFromU8 } from 'fflate'
 import { XMLParser } from 'fast-xml-parser'
 import type { ColorRef } from '@core/types'
-import { resolveColor } from '@core/colors'
+import { colorKey, resolveColor } from '@core/colors'
 import { parseAddress, columnLetter } from '@core/hash'
 
 export interface XRun {
@@ -55,6 +55,16 @@ export interface XSheet {
   maxRow: number // last row containing a value
   maxCol: number // last column containing a value
   comments: XComment[]
+  /** Merged ranges (<mergeCells>), 1-based and inclusive. Only the top-left cell of a range holds the value. */
+  merges: XRange[]
+}
+
+export interface XRange {
+  r1: number
+  c1: number
+  r2: number
+  c2: number
+  ref: string
 }
 
 export interface XWorkbook {
@@ -67,7 +77,7 @@ export interface XWorkbook {
 
 const ARRAY_TAGS = new Set([
   'sheet', 'Relationship', 'si', 'r', 'row', 'c', 'font', 'fill', 'border', 'xf', 'numFmt',
-  'comment', 'author', 'threadedComment', 'person', 'rPh', 'Override', 'Default'
+  'comment', 'author', 'threadedComment', 'person', 'rPh', 'Override', 'Default', 'mergeCell'
 ])
 
 const parser = new XMLParser({
@@ -331,6 +341,21 @@ export function readWorkbook(bytes: Uint8Array): XWorkbook {
         }
       }
     }
+    // Merged ranges. Only recorded, never filled in: a merged identifier is reported, not copied down.
+    const merges: XRange[] = []
+    for (const m of asArray<Node>(doc.worksheet.mergeCells?.mergeCell)) {
+      const ref = String(m['@_ref'] ?? '')
+      const [a, b] = ref.split(':')
+      if (!a) continue
+      try {
+        const p = parseAddress(a)
+        const q = b ? parseAddress(b) : p
+        if (![p.row, p.col, q.row, q.col].every((n) => Number.isInteger(n) && n > 0)) continue
+        merges.push({ r1: Math.min(p.row, q.row), c1: Math.min(p.col, q.col), r2: Math.max(p.row, q.row), c2: Math.max(p.col, q.col), ref })
+      } catch {
+        /* an unreadable range is ignored; it only refines error messages */
+      }
+    }
     // Comments
     const comments: XComment[] = []
     const sheetRels = xml(relsPath(path))
@@ -366,7 +391,7 @@ export function readWorkbook(bytes: Uint8Array): XWorkbook {
         comments.push({ address, text: text.trim(), author: authors[Number(cm['@_authorId'])] || null, threaded: false, createdAt: null, parentId: null })
       }
     }
-    sheets.push({ name: String(s['@_name']), state: String(s['@_state'] ?? 'visible'), cells, maxRow, maxCol, comments })
+    sheets.push({ name: String(s['@_name']), state: String(s['@_state'] ?? 'visible'), cells, maxRow, maxCol, comments, merges })
   }
   if (sheets.length === 0) throw new WorkbookReadError('The workbook contains no readable worksheets.')
   return { sheets, styles, theme, formulaCells, warnings }
@@ -385,6 +410,24 @@ function parseStringItem(si: Node, fontResolved: (f: XFont) => XFont): { text: s
 
 export function getCell(sheet: XSheet, row: number, col: number): XCell | undefined {
   return sheet.cells.get(row)?.get(col)
+}
+
+/** The merged range that contains a cell, if any. */
+export function mergeAt(sheet: XSheet, row: number, col: number): XRange | undefined {
+  return sheet.merges.find((m) => row >= m.r1 && row <= m.r2 && col >= m.c1 && col <= m.c2)
+}
+
+/**
+ * The single font colour of a rich-text cell, when every run with visible text (ignoring whitespace and "/"
+ * separators) has the same colour. A run without its own properties takes the cell font. Returns undefined when
+ * the cell has no runs or the runs differ, so the caller keeps the cell font (or its mixed-run handling).
+ */
+export function uniformRunColor(runs: XRun[] | null | undefined, cellFont: XFont): ColorRef | null | undefined {
+  if (!runs?.length) return undefined
+  const visible = runs.filter((r) => r.text.replace(/[\s/]/g, ''))
+  if (!visible.length) return undefined
+  const colors = visible.map((r) => (r.font ?? cellFont).color)
+  return colors.every((c) => colorKey(c) === colorKey(colors[0])) ? colors[0] : undefined
 }
 
 export function cellAddress(row: number, col: number): string {

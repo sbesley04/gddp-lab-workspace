@@ -14,6 +14,7 @@ import type {
   VariableMeta
 } from '@core/types'
 import { META_FIELDS } from '@core/types'
+import { DICTIONARY_PROVENANCE, DICTIONARY_REASON_RE } from '@core/redcapDictionary'
 import type { Segment } from '@importer/model'
 import type { Project } from './project'
 
@@ -57,6 +58,7 @@ export function listVersions(project: Project): DatasetVersionSummary[] {
 
 interface RevisionRow {
   id: number
+  dataset_version_id: string
   kind: string
   target: string
   field: string | null
@@ -69,6 +71,60 @@ interface RevisionRow {
 
 export function revisionsAsOf(project: Project, datasetVersionId: string, asOf: number): RevisionRow[] {
   return project.db.all<RevisionRow>('SELECT * FROM revision WHERE dataset_version_id = ? AND id <= ? ORDER BY id', datasetVersionId, asOf)
+}
+
+const CARRIED_RE = /^Carried over from dataset v\d+ \(revision #(\d+)\) into v\d+$/
+const DICTIONARY_AUDIT_WINDOW_MS = 60_000
+
+/**
+ * Which of these revisions a REDCap data dictionary import wrote, rather than a person. The revision table has no
+ * column for this, and adding one would need a migration, so a revision counts as a dictionary value only when all
+ * of these hold (projects from before this rule are recognised the same way):
+ * - its reason is exactly the one applyDictionary writes, naming the first 12 hex digits of the file's SHA-256;
+ * - the audit log has a `metadata.import_dictionary` entry for the same dataset version, with a checksum that starts
+ *   with those digits, the same author label, and a time within a minute of the revision.
+ * A curator could type that reason by hand, but not also produce the matching audit entry, so a curator's own value is
+ * never taken for a dictionary value. A revision carried over to a later dataset version is a dictionary value when
+ * the revision it names is one, with the same kind, target, field, value and status.
+ */
+export function dictionaryRevisionIds(project: Project, revs: RevisionRow[]): Set<number> {
+  const out = new Set<number>()
+  const candidates = revs.filter((r) => (r.kind === 'variable_meta' || r.kind === 'quasi_identifier') && r.author_label !== 'Importer' && r.reason && (DICTIONARY_REASON_RE.test(r.reason) || CARRIED_RE.test(r.reason)))
+  if (!candidates.length) return out
+  const audits = project.db
+    .all<{ at: string; detail_json: string; author_label: string | null }>("SELECT at, detail_json, author_label FROM audit_log WHERE action = 'metadata.import_dictionary'")
+    .map((a) => {
+      let d: { datasetVersionId?: unknown; sha256?: unknown } = {}
+      try {
+        d = JSON.parse(a.detail_json) ?? {}
+      } catch {
+        /* an unreadable entry matches nothing */
+      }
+      return { at: Date.parse(a.at), version: typeof d.datasetVersionId === 'string' ? d.datasetVersionId : null, sha: typeof d.sha256 === 'string' ? d.sha256 : '', author: a.author_label }
+    })
+  if (!audits.length) return out
+  const memo = new Map<number, boolean>()
+  const byId = (id: number) => project.db.get<RevisionRow>('SELECT * FROM revision WHERE id = ?', id)
+  const isDictionary = (r: RevisionRow, depth: number): boolean => {
+    const known = memo.get(r.id)
+    if (known !== undefined) return known
+    let result = false
+    if ((r.kind === 'variable_meta' || r.kind === 'quasi_identifier') && r.author_label !== 'Importer' && r.reason) {
+      const direct = DICTIONARY_REASON_RE.exec(r.reason)
+      if (direct) {
+        const at = Date.parse(r.created_at)
+        result = audits.some((a) => a.version === r.dataset_version_id && a.sha.startsWith(direct[1]) && (a.author ?? null) === (r.author_label ?? null) && Math.abs(a.at - at) <= DICTIONARY_AUDIT_WINDOW_MS)
+      } else {
+        const carried = CARRIED_RE.exec(r.reason)
+        const from = carried && depth < 1000 ? byId(Number(carried[1])) : undefined
+        result = !!from && from.id < r.id && from.kind === r.kind && from.target === r.target && (from.field ?? null) === (r.field ?? null) && from.value_json === r.value_json && from.status === r.status && isDictionary(from, depth + 1)
+      }
+    }
+    memo.set(r.id, result)
+    return result
+  }
+  for (const r of candidates) if (isDictionary(r, 0)) out.add(r.id)
+  return out
 }
 
 const KIND_TO_CAT: Record<string, QcCategory> = { qc_sample: 'sample_warning', qc_target: 'target_warning', qc_both: 'both_warnings' }
@@ -206,6 +262,7 @@ export function buildSnapshot(project: Project, datasetVersionId: string, asOfIn
   const curated = new Map<string, RevisionRow>()
   const qi = new Map<string, RevisionRow>()
   const cov = new Map<string, RevisionRow>()
+  const fromDictionary = dictionaryRevisionIds(project, revs)
   for (const r of revs) {
     if (r.kind === 'variable_meta' && r.field) {
       const k = `${r.target}\u0000${r.field}`
@@ -217,7 +274,10 @@ export function buildSnapshot(project: Project, datasetVersionId: string, asOfIn
   const metaField = (key: string, field: MetaFieldName, segName: Segment | undefined): MetaField => {
     const k = `${key}\u0000${field}`
     const c = curated.get(k)
-    if (c) return { value: JSON.parse(c.value_json ?? 'null'), status: (c.status as MetaField['status']) ?? 'confirmed', provenance: `Curator${c.author_label ? ` · ${c.author_label}` : ''} · ${c.created_at.slice(0, 10)}${c.reason ? ` · ${c.reason}` : ''}`, revisionId: c.id }
+    if (c) {
+      const origin = fromDictionary.has(c.id) ? DICTIONARY_PROVENANCE : 'Curator'
+      return { value: JSON.parse(c.value_json ?? 'null'), status: (c.status as MetaField['status']) ?? 'confirmed', provenance: `${origin}${c.author_label ? ` · ${c.author_label}` : ''} · ${c.created_at.slice(0, 10)}${c.reason ? ` · ${c.reason}` : ''}`, revisionId: c.id }
+    }
     if (field === 'area' && segName?.name && segName.note.startsWith('Named by curator')) return { value: segName.name, status: segName.status, provenance: segName.note, revisionId: null }
     const s = seed.get(k)
     if (s) return { value: JSON.parse(s.value_json ?? 'null'), status: (s.status as MetaField['status']) ?? 'unknown', provenance: s.reason ?? 'Importer', revisionId: s.id }

@@ -15,6 +15,8 @@ Not in any installer yet. Build from source to use it.
 - The chart settings sidecar is now `bari-chart/2` and uses `fingerprint` where it had `signature`. In it and in the package `manifest.json`, a selection limited to listed participants records `participantList` (how many) instead of the IDs.
 - MCP results return counts below the minimum cell size as `"<5"` and withhold `min` and `max` unless the server is started with `--show-extremes`.
 - **Backup** opens a short form (passphrase or no encryption) instead of saving at once.
+- Metadata set by a REDCap data dictionary import now shows as "Data dictionary · …" instead of "Curator · …", including in projects imported earlier, and a later dictionary can replace it. Values a curator set are still never replaced.
+- Re-importing a workbook can show new flags for grey (tinted "Text 1") font and for colour set only through rich text, which were missed before.
 
 ### Added
 
@@ -56,6 +58,9 @@ Not in any installer yet. Build from source to use it.
 - The tour no longer comes back after finishing it with the arrow key. The inspector clears its reason when you pick another cell. Log axes reject bounds at or below zero. Holm-adjusted p-values are no longer bold. A single highlighted point is shown.
 - At the minimum window size the Explore header wraps instead of hiding Export, and the metadata form stacks instead of squeezing the text box.
 - "Analyze" is spelt "Analyse".
+- A corrected REDCap data dictionary now updates the values an earlier dictionary set.
+- Colour applied to a whole header, legend label or value through rich text is used for attribution; grey "Text 1" font is no longer taken for the default black.
+- Import warns when numeric participant IDs are displayed with leading zeros (shown as 0012, imported as 12), and when IDs or visits are in merged cells it says to unmerge them.
 
 - Numbered visits sort numerically on import (Month 2 before Month 6).
 - Chart SVG and PNG exports were malformed XML with the system and serif fonts.

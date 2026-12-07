@@ -26,7 +26,7 @@ export function readCsv(text: string, name = 'CSV data'): XWorkbook {
     })
     cells.set(r, map)
   })
-  const sheet: XSheet = { name, state: 'visible', cells, maxRow, maxCol, comments: [] }
+  const sheet: XSheet = { name, state: 'visible', cells, maxRow, maxCol, comments: [], merges: [] }
   return {
     sheets: [sheet],
     styles: [{ font: { bold: false, italic: false, color: null }, fill: { pattern: null, fg: null }, border: { left: null, right: null, top: null, bottom: null }, numFmtId: 0, numFmtCode: null, isDateFormat: false }],

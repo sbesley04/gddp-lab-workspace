@@ -3,7 +3,7 @@
 // curation, so nothing the renderer sends decides what is written.
 import { createHash } from 'node:crypto'
 import Papa from 'papaparse'
-import { DictionaryError, parseRedcapDictionary, planDictionary, type DictionaryPlan, type RedcapField } from '@core/redcapDictionary'
+import { DictionaryError, dictionaryReason, parseRedcapDictionary, planDictionary, type DictionaryPlan, type RedcapField } from '@core/redcapDictionary'
 import type { Project } from './project'
 import { buildSnapshot } from './snapshot'
 
@@ -42,7 +42,9 @@ export interface DictionaryResult {
 export function applyDictionary(project: Project, datasetVersionId: string, dict: ParsedDictionary, author: string | null): DictionaryResult {
   if (!project.db.get('SELECT 1 FROM dataset_version WHERE id = ?', datasetVersionId)) throw new Error('Dataset version not found.')
   const plan = planFor(project, datasetVersionId, dict)
-  const reason = `REDCap data dictionary (SHA-256 ${dict.sha256.slice(0, 12)}…)`
+  // The reason, the author and the audit entry written below together mark these revisions as dictionary values
+  // (see dictionaryRevisionIds in snapshot.ts), so a later dictionary may replace them and a curator's may not be.
+  const reason = dictionaryReason(dict.sha256)
   return project.db.transaction(() => {
     const before = project.maxRowId('revision')
     const now = new Date().toISOString()

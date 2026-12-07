@@ -20,9 +20,13 @@ export function classifyValue(input: unknown): CellValue {
   const raw = String(input)
   const t = raw.trim()
   if (t === '') return { k: 'missing' }
-  if (NUMERIC_RE.test(t)) return { k: 'number', v: Number(t), raw }
+  if (NUMERIC_RE.test(t)) {
+    const v = Number(t)
+    // Overflowing text such as "1e400" stays text rather than becoming Infinity.
+    return Number.isFinite(v) ? { k: 'number', v, raw } : { k: 'text', raw }
+  }
   const m = CENSORED_RE.exec(t)
-  if (m) {
+  if (m && Number.isFinite(Number(m[2]))) {
     const op = m[1] === '≤' ? '<=' : m[1] === '≥' ? '>=' : (m[1] as '<' | '<=' | '>' | '>=')
     return { k: 'censored', op, bound: Number(m[2]), raw }
   }
@@ -32,7 +36,7 @@ export function classifyValue(input: unknown): CellValue {
 /** Identifiers are always text, even when the source stored them as numbers. */
 export function identifierText(input: unknown): string | null {
   if (input === null || input === undefined) return null
-  if (typeof input === 'number') return Number.isInteger(input) ? String(input) : String(input)
+  if (typeof input === 'number') return String(input)
   const t = String(input).trim()
   return t === '' ? null : t
 }

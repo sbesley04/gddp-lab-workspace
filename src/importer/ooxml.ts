@@ -265,12 +265,31 @@ export function readWorkbook(bytes: Uint8Array): XWorkbook {
     const cells = new Map<number, Map<number, XCell>>()
     let maxRow = 0
     let maxCol = 0
+    // The r attributes on <row> and <c> are optional (ECMA-376 §18.3.1.73, §18.3.1.4): when absent, the
+    // row follows the previous row and the cell follows the previous cell in that row.
+    let prevRow = 0
     for (const row of asArray<Node>(doc.worksheet.sheetData?.row)) {
+      const rowAttr = Number(row['@_r'])
+      const rowNum = Number.isInteger(rowAttr) && rowAttr > 0 ? rowAttr : prevRow + 1
+      prevRow = rowNum
+      let prevCol = 0
       for (const c of asArray<Node>(row.c)) {
-        const address = String(c['@_r'])
-        const { row: r, col } = parseAddress(address)
+        let r: number
+        let col: number
+        if (c['@_r'] !== undefined) {
+          const parsed = parseAddress(String(c['@_r']))
+          r = parsed.row
+          col = parsed.col
+        } else {
+          r = rowNum
+          col = prevCol + 1
+        }
+        prevCol = col
+        const address = c['@_r'] !== undefined ? String(c['@_r']) : `${columnLetter(col)}${r}`
         const t = (c['@_t'] ?? 'n') as XCell['type']
-        const styleIdx = Number(c['@_s'] ?? 0)
+        const rawStyle = Number(c['@_s'] ?? 0)
+        // A style index outside cellXfs falls back to the default style rather than failing later.
+        const styleIdx = Number.isInteger(rawStyle) && rawStyle >= 0 && rawStyle < styles.length ? rawStyle : 0
         const formula = c.f !== undefined ? textOf(c.f) || '(shared formula)' : null
         if (formula) formulaCells++
         let value: XCell['value'] = null

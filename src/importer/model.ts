@@ -192,11 +192,25 @@ function specimenOf(h: string): string | null {
 
 const MAJOR = new Set(['medium', 'thick', 'double'])
 
+const DEFAULT_STYLE: XStyle = {
+  font: { bold: false, italic: false, color: null },
+  fill: { pattern: null, fg: null },
+  border: { left: null, right: null, top: null, bottom: null },
+  numFmtId: 0,
+  numFmtCode: null,
+  isDateFormat: false
+}
+
+/** Style by index; an index outside cellXfs (or a workbook with no styles) falls back to the default style. */
+export function styleAt(styles: XStyle[], index: number): XStyle {
+  return styles[index] ?? styles[0] ?? DEFAULT_STYLE
+}
+
 function segmentsFrom(sheet: XSheet, styles: XStyle[], headerRow: number, maxCol: number, legend: Legend | null): { major: Segment[]; minorOf: number[]; notes: string[] } {
   const notes: string[] = []
   const style = (c: number) => {
     const cell = getCell(sheet, headerRow, c)
-    return cell ? styles[cell.style] : undefined
+    return cell ? styleAt(styles, cell.style) : undefined
   }
   const majorStarts: number[] = [1]
   const minorStarts: number[] = [1]
@@ -294,7 +308,7 @@ export function buildImportModel(wb: XWorkbook, mapping: ImportMapping, sourceKi
   else if (!legend) issue('warning', 'no_legend', 'No formatting legend sheet was found. Formatting is preserved but cannot be interpreted.')
   for (const n of legend?.notes ?? []) issue('warning', 'legend_unmatched', n)
   for (const w of wb.warnings) issue('warning', 'workbook_warning', w)
-  if (wb.formulaCells) issue('info', 'formulas', `${wb.formulaCells} formula cell(s): cached values were imported; formulas are preserved as text and not recalculated.`)
+  if (wb.formulaCells) issue('info', 'formulas', `${wb.formulaCells} formula cell(s): cached values were imported where present; formulas are preserved as text and not recalculated.`)
 
   // ---- rows ----
   const dataRowNumbers: number[] = []
@@ -347,11 +361,13 @@ export function buildImportModel(wb: XWorkbook, mapping: ImportMapping, sourceKi
   const dateCols: string[] = []
   const censoredCells: string[] = []
   let richHeaders = 0
+  const uncachedFormulaCells: string[] = []
+  const uncachedFormulaCols = new Set<string>()
 
   for (let c = 1; c <= maxCol; c++) {
     const letter = columnLetter(c)
     const hcell = getCell(sheet, hr, c)
-    const hstyle = hcell ? styles[hcell.style] : styles[0]
+    const hstyle = styleAt(styles, hcell?.style ?? 0)
     let header = normalizeHeader(cellText(hcell))
     if (!header) {
       blankHeaders.push(`${letter}${hr}`)
@@ -365,12 +381,16 @@ export function buildImportModel(wb: XWorkbook, mapping: ImportMapping, sourceKi
     let hasDate = false
     for (const rn of dataRowNumbers) {
       const cell = getCell(sheet, rn, c)
-      const st = cell ? styles[cell.style] : undefined
+      const st = cell ? styleAt(styles, cell.style) : undefined
       const value = classifyValue(cell?.value ?? null)
       counts[value.k]++
       if (value.k === 'text') cats.add(value.raw.trim())
       if (value.k === 'censored') censoredCells.push(`${letter}${rn}`)
       if (value.k === 'number' && typeof cell?.value === 'string') numericText.push(`${letter}${rn}`)
+      if (cell?.formula && (cell.value === null || (typeof cell.value === 'string' && cell.value === ''))) {
+        uncachedFormulaCells.push(`${letter}${rn}`)
+        uncachedFormulaCols.add(`${letter} "${header}"`)
+      }
       if (value.k === 'number' && st?.isDateFormat) hasDate = true
       colCells.push({
         value,
@@ -509,6 +529,15 @@ export function buildImportModel(wb: XWorkbook, mapping: ImportMapping, sourceKi
   if (blankHeaders.length) issue('warning', 'blank_headers', `${blankHeaders.length} column(s) have data but no header.`, blankHeaders)
   if (blankColumns.length) issue('info', 'blank_columns', `${blankColumns.length} column(s) contain no data. They are preserved but hidden from the measurement picker.`, blankColumns)
   if (mixedCols.length) issue('warning', 'mixed_types', `${mixedCols.length} column(s) mix numbers and text. Text entries are kept and counted as non-numeric; they are never converted.`, mixedCols)
+  if (uncachedFormulaCells.length) {
+    const cols = [...uncachedFormulaCols]
+    issue(
+      'warning',
+      'formula_no_cached_value',
+      `${uncachedFormulaCells.length} formula cell(s) in ${cols.length} column(s) have no cached value and were imported as missing (formulas are not recalculated): ${cols.slice(0, 10).join(', ')}${cols.length > 10 ? ', …' : ''}. Open and save the workbook in Excel to store the calculated values, then re-import.`,
+      uncachedFormulaCells
+    )
+  }
   if (numericText.length) issue('info', 'numbers_as_text', `${numericText.length} cell(s) store numbers as text; they are read as numbers with the original text preserved.`, numericText)
   if (dateCols.length) issue('warning', 'date_formatted', `${dateCols.length} column(s) are date-formatted; values are kept as Excel serial numbers. No visit dates are inferred.`, dateCols)
   if (censoredCells.length) issue('info', 'censored', `${censoredCells.length} censored value(s) such as "<x" were found; the bound is kept and never substituted for the value.`, censoredCells)
@@ -611,7 +640,7 @@ function applyCellFormatting(
     dataRowNumbers.forEach((rn, ri) => {
       const cell = getCell(sheet, rn, col.col)
       if (!cell) return
-      const st = styles[cell.style]
+      const st = styleAt(styles, cell.style)
       const hasValue = cell.value !== null && !(typeof cell.value === 'string' && cell.value.trim() === '')
       // Fills
       if (st.fill.pattern && st.fill.fg) {

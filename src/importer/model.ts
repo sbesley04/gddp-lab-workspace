@@ -718,6 +718,8 @@ function applyCellFormatting(
     if (col.role === 'blank') return
     const mixed = col.attribution?.mode === 'mixed_source' || /also italic/.test(col.attribution?.note ?? '')
     const headerStyle = styles[getCell(sheet, 1, col.col)?.style ?? 0]
+    // Compare with the header's effective colour: its rich-text runs' colour when they agree, as attribution does.
+    const headerColor = headerStyle ? cellFontColor(getCell(sheet, 1, col.col), headerStyle) : null
     dataRowNumbers.forEach((rn, ri) => {
       const cell = getCell(sheet, rn, col.col)
       if (!cell) return
@@ -753,7 +755,7 @@ function applyCellFormatting(
           flags.push({ row: ri, col: ci, kind: 'unresolved_font', status: 'unresolved', category: null, formatKey: `font:${colorKey(fc)}`, detail: `Font ${describeColorRef(fc)} in a mixed-source column is not described in the legend.` })
           unresolvedFonts.push(`${col.letter}${rn}`)
         }
-      } else if (fc && !isDefaultText(fc) && !sameColor(fc, headerStyle.font.color) && !(isBlackish(fc.resolved ?? null) && isBlackish(headerStyle.font.color?.resolved ?? null))) {
+      } else if (fc && !isDefaultText(fc) && !sameColor(fc, headerColor) && !(isBlackish(fc.resolved ?? null) && isBlackish(headerColor?.resolved ?? null))) {
         if (rule) {
           flags.push({ row: ri, col: ci, kind: 'cell_source', status: 'needs_review', category: null, formatKey: `font:${colorKey(fc)}`, detail: `Cell font ${describeColorRef(fc)} suggests ${rule.source}, which differs from the column attribution.` })
         } else {

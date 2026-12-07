@@ -155,6 +155,21 @@ describe('colour given only by rich-text runs', () => {
   })
 })
 
+describe('cells in a column whose header is coloured only by its runs', () => {
+  it('compares cells with the runs\' colour', () => {
+    const wb = readWorkbook(
+      xlsx([
+        { name: 'Data', data: row(1, str('A1', 'ID'), sst('B1', 0)) + row(2, str('A2', 'DEMO-01'), num('B2', 1, 2)) + row(3, str('A3', 'DEMO-02'), sst('B3', 3)) + row(4, str('A4', 'DEMO-03'), num('B4', 3, 3)) },
+        LEGEND
+      ])
+    )
+    const m = buildImportModel(wb, { sheetName: 'Data', headerRow: 1, participantColumn: 1, eventColumn: null })
+    expect(m.columns[1].attribution).toMatchObject({ source: 'Lab A', status: 'legend_exact' })
+    // Red cells (cell font, or runs) agree with the red header; the black cell differs and is flagged.
+    expect(m.flags.filter((f) => f.col === 1).map((f) => [f.row, f.kind, f.status])).toEqual([[2, 'cell_source', 'needs_review']])
+  })
+})
+
 describe('grey "Text 1" fonts', () => {
   it('only the untinted theme text colour counts as default', () => {
     expect(isDefaultText({ theme: 1 })).toBe(true)

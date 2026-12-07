@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { readWorkbook, getCell, type XWorkbook } from '@importer/ooxml'
-import { readCsv } from '@importer/csv'
+import { readCsvBytes } from '@importer/csv'
 import { buildImportModel, cellText, previewSheets, suggestMapping, type ImportMapping, type ImportModel, type SheetPreview } from '@importer/model'
 import { normalizeHeader, columnLetter } from '@core/hash'
 import { orderVisits } from '@core/visitOrder'
@@ -36,7 +36,7 @@ export function sha256(bytes: Uint8Array | string): string {
 export function parseSource(bytes: Uint8Array, fileName: string): ParsedSource {
   const lower = fileName.toLowerCase()
   const kind: 'xlsx' | 'csv' = lower.endsWith('.csv') ? 'csv' : 'xlsx'
-  const wb = kind === 'csv' ? readCsv(new TextDecoder('utf-8').decode(bytes), fileName.replace(/\.csv$/i, '')) : readWorkbook(bytes)
+  const wb = kind === 'csv' ? readCsvBytes(bytes, fileName.replace(/\.csv$/i, '')) : readWorkbook(bytes)
   return { kind, fileName, size: bytes.byteLength, sha256: sha256(bytes), bytes, wb }
 }
 

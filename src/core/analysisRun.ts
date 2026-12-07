@@ -6,7 +6,7 @@
 
 import type { ChartConfig, DatasetSnapshot, FilterNode, SelectionSpec, VariableInfo } from './types'
 import { QC_CATEGORY_LABELS } from './types'
-import { distributionData, scatterData, type DistributionData, type ScatterData } from './chartData'
+import { distributionData, isSpecialGroup, scatterData, type DistributionData, type ScatterData } from './chartData'
 import {
   brownForsythe, describe, hedgesG, holm, kendall, kruskalWallis, linearFit, mannWhitney, oneWayAnova, pearson, spearman, welchAnova, welchT,
   type AnovaResult, type Correlation, type Descriptive, type HedgesG, type KruskalResult, type LinearFit, type MannWhitney, type WelchT
@@ -51,7 +51,7 @@ function descriptiveOnly(d: Descriptive): Descriptive {
 }
 
 export function analyseDistribution(data: DistributionData): DistributionAnalysis {
-  const special = (label: string) => label.startsWith('(')
+  const special = isSpecialGroup
   const raw = data.groups
     .filter((g) => !special(g.label))
     .map((g) => {

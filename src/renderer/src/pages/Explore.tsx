@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Grid3x3, Rows3, Orbit, Palette, BarChart3, BookmarkPlus, Download, ScrollText, Copy, FlaskConical, GitCompareArrows, Layers, ScatterChart as ScatterIcon, Table2, Upload, MousePointerSquareDashed, AlertTriangle, Info, X, Columns3, Calculator, Sparkles, ChevronDown } from 'lucide-react'
+import { Grid3x3, Rows3, Orbit, Palette, BarChart3, BookmarkPlus, Download, ScrollText, Copy, FlaskConical, GitCompareArrows, Layers, ScatterChart as ScatterIcon, Table2, Upload, MousePointerSquareDashed, AlertTriangle, Info, X, Columns3, Calculator, Sparkles, ChevronDown, Loader2 } from 'lucide-react'
 import type { VariableInfo } from '@core/types'
 import { normalizeChart } from '@core/chartStyle'
 import { SIZE_PRESETS, stampSvg, type SizePresetId } from '@core/chartStamp'
@@ -11,12 +11,13 @@ import { QUARTILE_CONVENTION, type Summary } from '@core/stats'
 import { describeFilter, countsFor, observationsFor } from '@core/selection'
 import { formatNumber } from '@core/values'
 import { call } from '../api'
-import { useStore, errorText } from '../store'
+import { useStore, errorText, navigate } from '../store'
 import { useSelection, useVar, useSpec } from '../lib/selection'
 import { useProvenance } from '../lib/provenance'
 import { shortFingerprint } from '@core/provenance'
 import { APP_VERSION } from '../lib/version'
-import { label, plural, qcPolicyText, STATUS_TEXT, INTERP_TEXT } from '../lib/format'
+import { label, plural, qcPolicyText, rowsText, participantsIn, STATUS_TEXT, INTERP_TEXT } from '../lib/format'
+import { useSubmit } from '../lib/useSubmit'
 import { EChart, type EChartHandle } from '../components/EChart'
 import { correlationOption, distributionOption, heatmapOption, histogramOption, pcaOption, scatterOption, screeOption, type FullChart } from '../components/chartOptions'
 import { correlationFromSelection, heatmapData } from '@core/matrix'
@@ -61,7 +62,7 @@ export function Explore() {
         <div>
           <h2>Explore data</h2>
           <div className="subtitle">
-            {plural(sel.participantIds.length, 'participant')} selected · {baselineOnly ? 'Baseline only' : `${snapshot.visits.length} visits`}
+            {sel.rows.length === sel.participantIds.length ? plural(sel.participantIds.length, 'participant') : rowsText(sel.rows.length, sel.participantIds.length)} selected · {baselineOnly ? 'Baseline only' : `${snapshot.visits.length} visits`}
           </div>
         </div>
         <span className="spacer" />
@@ -118,6 +119,23 @@ export function Explore() {
   )
 }
 
+/** "N highlighted · Clear" beside a chart whenever points are highlighted (area selection, influential points). */
+function HighlightChip() {
+  const n = useStore((s) => s.highlight.length)
+  const setHighlight = useStore((s) => s.setHighlight)
+  if (n === 0) return null
+  return (
+    <div className="row" style={{ marginTop: 6 }}>
+      <span className="badge accent" data-testid="highlight-chip" style={{ padding: '2px 4px 2px 10px', fontSize: 12.5 }}>
+        <span role="status">{plural(n, 'point')} highlighted</span>
+        <button className="btn ghost sm" style={{ height: 22, padding: '0 6px', color: 'inherit' }} onClick={() => setHighlight([])} aria-label="Clear highlighted points" data-testid="highlight-clear">
+          <X size={12} /> Clear
+        </button>
+      </span>
+    </div>
+  )
+}
+
 function NoMeasure({ two }: { two?: boolean }) {
   return (
     <div className="paper empty">
@@ -132,7 +150,7 @@ function contextLine(sel: ReturnType<typeof useSelection>, qc: string[]) {
   const s = sel!
   const f = describeFilter(s.ctx, (useStore.getState().filter))
   // Rows and participants differ as soon as a participant has more than one visit in the selection: say both.
-  const n = s.rows.length === s.participantIds.length ? `n = ${s.participantIds.length} participants` : `n = ${s.rows.length} observations from ${s.participantIds.length} participants`
+  const n = s.rows.length === s.participantIds.length ? `n = ${plural(s.participantIds.length, 'participant')}` : `n = ${rowsText(s.rows.length, s.participantIds.length)}`
   return `${n} · ${f === 'All rows' ? 'no cohort filter' : f} · QC: ${qcPolicyText(qc as any)}`
 }
 
@@ -168,7 +186,9 @@ function ChartToolbar({ chartRef, name, brush, setBrush, showX, scales, minimal 
   const stampText = prov ? `analysis ${short} · dataset v${snapshot.versionNumber} rev ${snapshot.metadataVersion} · app ${APP_VERSION}` : ''
   // The main process rebuilds the analysis log, the settings file and the fingerprint from this; only the image is sent.
   const context = () => ({ spec: spec!, chart: useStore.getState().chart, metadataVersion: snapshot.metadataVersion })
-  const save = async (format: 'svg' | 'png') => {
+  // One file write at a time: a second click while the save dialog or the write is pending is ignored.
+  const [saving, runSave] = useSubmit()
+  const save = (format: 'svg' | 'png') => runSave(async () => {
     if (!prov || !spec) return
     try {
       const preset = SIZE_PRESETS.find((p) => p.id === size)!
@@ -188,8 +208,8 @@ function ChartToolbar({ chartRef, name, brush, setBrush, showX, scales, minimal 
     } catch (e) {
       toast('error', errorText(e))
     }
-  }
-  const saveLog = async () => {
+  })
+  const saveLog = () => runSave(async () => {
     if (!prov || !spec) return
     try {
       const r = await call<{ fileName: string } | null>('export:chart', { format: 'r', data: '', suggestedName: `${name} analysis log`, context: context() })
@@ -197,7 +217,7 @@ function ChartToolbar({ chartRef, name, brush, setBrush, showX, scales, minimal 
     } catch (e) {
       toast('error', errorText(e))
     }
-  }
+  })
   const [register, setRegister] = useState<RegisterList | null>(null)
   const loadRegister = () => {
     call<RegisterList>('analysis:list', { datasetVersionId: null, limit: 50 }).then(setRegister).catch(() => setRegister(null))
@@ -234,7 +254,7 @@ function ChartToolbar({ chartRef, name, brush, setBrush, showX, scales, minimal 
         data-testid="analyze"
         title="Best-fit lines, confidence intervals and tests — computed only when you ask"
       >
-        <Calculator size={14} /> Analyze
+        <Calculator size={14} /> Analyse
       </button>}
       <Popover.Root onOpenChange={(open) => { if (open) loadRegister() }}>
         <Popover.Trigger asChild>
@@ -259,7 +279,7 @@ function ChartToolbar({ chartRef, name, brush, setBrush, showX, scales, minimal 
                 </ol>
                 <div className="row">
                   <button className="btn sm" onClick={copyLog}><Copy size={13} /> Copy</button>
-                  <button className="btn sm" onClick={saveLog}><Download size={13} /> Save as .R</button>
+                  <button className="btn sm" onClick={saveLog} disabled={saving}><Download size={13} /> Save as .R</button>
                 </div>
               </div>
             )}
@@ -286,7 +306,7 @@ function ChartToolbar({ chartRef, name, brush, setBrush, showX, scales, minimal 
       </Popover.Root>
       <Popover.Root>
         <Popover.Trigger asChild>
-          <button className="btn sm" aria-label="Download chart"><Download size={14} /> Download</button>
+          <button className="btn sm" aria-label="Download chart" disabled={saving}>{saving ? <Loader2 size={14} className="spin" /> : <Download size={14} />} Download</button>
         </Popover.Trigger>
         <Popover.Portal>
           <Popover.Content className="popover" align="end" sideOffset={8} style={{ width: 300 }}>
@@ -342,6 +362,7 @@ function DistributionView({ measure, group }: { measure: VariableInfo; group: Va
   const chart = useFullChart()
   const setChart = useStore((s) => s.setChart)
   const highlight = useStore((s) => s.highlight)
+  const hover = useStore((s) => s.hover)
   const qc = useStore((s) => s.qcExclude)
   const inspect = useStore((s) => s.inspect)
   const statsOpen = useStore((s) => s.statsOpen)
@@ -355,7 +376,7 @@ function DistributionView({ measure, group }: { measure: VariableInfo; group: Va
   const shown = useMemo(() => transformedVariable(measure, tf), [measure, tf])
   const data = useMemo(() => distributionData(sel, measure.index, group?.index ?? null, scale, { transform: tf, colorVar: hist ? null : colorVar?.index ?? null }), [sel, measure, group, scale, tf, colorVar, hist])
   const hl = useMemo(() => new Set(highlight), [highlight])
-  const built = useMemo(() => (hist ? histogramOption : distributionOption)(data, shown, group, chart, { dark, highlight: hl, subtitle: contextLine(sel, qc), colorTitle: colorVar ? label(colorVar) : null }), [data, shown, group, chart, dark, hl, sel, qc, colorVar, hist])
+  const built = useMemo(() => (hist ? histogramOption : distributionOption)(data, shown, group, chart, { dark, highlight: hl, hover, subtitle: contextLine(sel, qc), colorTitle: colorVar ? label(colorVar) : null }), [data, shown, group, chart, dark, hl, hover, sel, qc, colorVar, hist])
 
   return (
     <div className="stack">
@@ -368,6 +389,7 @@ function DistributionView({ measure, group }: { measure: VariableInfo; group: Va
             </div>
             <ChartToolbar chartRef={ref} name={`${label(shown)} ${hist ? 'histogram' : 'distribution'}`} showX={false} scales={{ y: { value: scale, disabled: data.logValid ? null : data.logReason } }} minimal={hist} />
           </div>
+          <HighlightChip />
           {data.groups.length === 0 ? (
             <div className="empty" style={{ height: CHART_HEIGHT }}><h3>No matching data</h3><p>No rows match the current cohort filters.</p></div>
           ) : (
@@ -398,7 +420,7 @@ function DistributionView({ measure, group }: { measure: VariableInfo; group: Va
       {statsOpen && (
         <DistributionStats data={data} measure={shown} group={group} chart={chart} snapshot={snapshot} onChange={(a) => { setChart({ analysis: { ...chart.analysis, ...a } }); if (a.requested === false) useStore.getState().setStatsOpen(false) }} />
       )}
-      <Collapsible id="observations" title="Selected observations" meta={`${sel.rows.length} rows · same rows as the chart and summary`}>
+      <Collapsible id="observations" title="Selected observations" meta={`${rowsText(sel.rows.length, sel.participantIds.length)} · same rows as the chart and summary`}>
         <DataTable sel={sel} columns={[measure, ...(group ? [group] : [])]} testId="observations-table" />
       </Collapsible>
     </div>
@@ -411,6 +433,7 @@ function ScatterView({ x, y }: { x: VariableInfo; y: VariableInfo }) {
   const chart = useFullChart()
   const setChart = useStore((s) => s.setChart)
   const highlight = useStore((s) => s.highlight)
+  const hover = useStore((s) => s.hover)
   const setHighlight = useStore((s) => s.setHighlight)
   const qc = useStore((s) => s.qcExclude)
   const inspect = useStore((s) => s.inspect)
@@ -425,10 +448,30 @@ function ScatterView({ x, y }: { x: VariableInfo; y: VariableInfo }) {
   const ys = useMemo(() => transformedVariable(y, ty), [y, ty])
   const data = useMemo(() => scatterData(sel, x.index, y.index, chart.xScale, chart.yScale, { transformX: tx, transformY: ty, colorVar: colorVar?.index ?? null }), [sel, x, y, chart.xScale, chart.yScale, tx, ty, colorVar])
   const hl = useMemo(() => new Set(highlight), [highlight])
-  const built = useMemo(() => scatterOption(data, xs, ys, chart, { dark, highlight: hl, subtitle: contextLine(sel, qc), colorTitle: colorVar ? label(colorVar) : null }), [data, xs, ys, chart, dark, hl, sel, qc, colorVar])
+  const built = useMemo(() => scatterOption(data, xs, ys, chart, { dark, highlight: hl, hover, subtitle: contextLine(sel, qc), colorTitle: colorVar ? label(colorVar) : null }), [data, xs, ys, chart, dark, hl, hover, sel, qc, colorVar])
   const drawn = useMemo(() => (built.option as any).series[0].data as { row: number }[], [built])
 
   const pairedRows = data.points.map((p) => p.row)
+  const pairParticipants = participantsIn(snapshot, pairedRows)
+  // What a drawn area (in data units) refers to. When any of it changes, the old area and its highlight are dropped,
+  // so the paired table never narrows to rows picked on different axes or from a different selection.
+  const filter = useStore((s) => s.filter)
+  const visitIds = useStore((s) => s.visitIds)
+  // A highlight cleared from outside the chart (the chip's Clear, a filter) also removes the drawn area, so the chart
+  // never shows a rectangle with nothing highlighted.
+  const [clearSeq, setClearSeq] = useState(0)
+  const hadHighlight = useRef(highlight.length > 0)
+  useEffect(() => {
+    if (hadHighlight.current && highlight.length === 0) setClearSeq((n) => n + 1)
+    hadHighlight.current = highlight.length > 0
+  }, [highlight.length])
+  const brushKey = JSON.stringify([x.key, y.key, chart.xScale, chart.yScale, tx ?? 'none', ty ?? 'none', filter, visitIds, qc, snapshot.datasetVersionId, clearSeq])
+  const firstBrushKey = useRef(brushKey)
+  useEffect(() => {
+    if (firstBrushKey.current === brushKey) return
+    firstBrushKey.current = brushKey
+    setHighlight([])
+  }, [brushKey, setHighlight])
   return (
     <div className="stack">
       <div className="explore-grid">
@@ -438,15 +481,18 @@ function ScatterView({ x, y }: { x: VariableInfo; y: VariableInfo }) {
             showX
             name={`${label(ys)} vs ${label(xs)}`}
             brush={brush}
-            setBrush={(b) => { setBrushState(b); ref.current?.setBrush(b); if (!b) setHighlight([]) }}
+            setBrush={(b) => { setBrushState(b); if (!b) setHighlight([]) }}
             scales={{ x: { value: chart.xScale, disabled: data.logValidX ? null : 'No positive values' }, y: { value: chart.yScale, disabled: data.logValidY ? null : 'No positive values' } }}
           />
+          <HighlightChip />
           {data.points.length === 0 && data.hidden.length === 0 ? (
             <div className="empty" style={{ height: CHART_HEIGHT }}><h3>No complete pairs</h3><p>No selected row has numeric values for both measures.</p></div>
           ) : (
             <EChart
               ref={ref}
               option={built.option}
+              brush={brush}
+              brushKey={brushKey}
               height={CHART_HEIGHT}
               ariaLabel={`Scatterplot of ${label(y)} against ${label(x)}`}
               onPointClick={(d) => d?.row !== undefined && inspect({ row: d.row, variable: y.index })}
@@ -479,10 +525,10 @@ function ScatterView({ x, y }: { x: VariableInfo; y: VariableInfo }) {
       <Collapsible
         id="observations"
         title="Paired observations"
-        meta={`${data.points.length} complete pairs${highlight.length > 1 ? ` · ${highlight.length} highlighted` : ''}`}
-        actions={highlight.length > 1 ? <button className="btn sm" onClick={() => setHighlight([])}>Clear highlight</button> : null}
+        meta={`${rowsText(data.points.length, pairParticipants, ['complete pair', 'complete pairs'])}${highlight.length > 0 ? ` · ${highlight.length} highlighted` : ''}`}
+        actions={highlight.length > 0 ? <button className="btn sm" onClick={() => setHighlight([])}>Clear highlight</button> : null}
       >
-        <DataTable sel={sel} columns={[x, y]} rows={highlight.length > 1 ? pairedRows.filter((r) => hl.has(r)) : sel.rows} testId="paired-table" />
+        <DataTable sel={sel} columns={[x, y]} rows={highlight.length > 0 ? pairedRows.filter((r) => hl.has(r)) : sel.rows} testId="paired-table" />
       </Collapsible>
     </div>
   )
@@ -628,6 +674,7 @@ function HeatmapView() {
 function PcaView() {
   const chart = useFullChart()
   const highlight = useStore((s) => s.highlight)
+  const hover = useStore((s) => s.hover)
   const qc = useStore((s) => s.qcExclude)
   const inspect = useStore((s) => s.inspect)
   const sel = useSelection()!
@@ -645,7 +692,7 @@ function PcaView() {
   const ax = r ? Math.min(xi, r.k - 1) : 0
   const ay = r ? Math.min(yi, r.k - 1) : 0
   const hl = useMemo(() => new Set(highlight), [highlight])
-  const built = useMemo(() => (plot && r ? pcaOption(plot, ax, ay, chart, { dark, highlight: hl, subtitle: contextLine(sel, qc), colorTitle: colorVar ? label(colorVar) : null }) : null), [plot, r, ax, ay, chart, dark, hl, sel, qc, colorVar])
+  const built = useMemo(() => (plot && r ? pcaOption(plot, ax, ay, chart, { dark, highlight: hl, hover, subtitle: contextLine(sel, qc), colorTitle: colorVar ? label(colorVar) : null }) : null), [plot, r, ax, ay, chart, dark, hl, hover, sel, qc, colorVar])
   const scree = useMemo(() => (r ? screeOption(r, chart, { dark }) : null), [r, chart, dark])
   const compute = () => setComputedFor({ sel, keys: keyStr })
   const setChart = useStore((s) => s.setChart)
@@ -751,7 +798,7 @@ function TableView() {
     <div className="paper card">
       <div className="card-head">
         <h3>Selected data</h3>
-        <span className="muted small">{cols.length} column(s) · {sel.rows.length} rows</span>
+        <span className="muted small">{cols.length} column(s) · {rowsText(sel.rows.length, sel.participantIds.length)}</span>
         <span className="spacer" />
         <Popover.Root open={open} onOpenChange={setOpen}>
           <Popover.Trigger asChild>
@@ -905,7 +952,7 @@ function PairsSummary({ data }: { data: ReturnType<typeof scatterData> }) {
           </Fragment>
         ))}
       </div>
-      <p className="small muted">{missing === 0 ? 'Every selected row has both values.' : 'Rows missing a value are never imputed; they are listed in the table below.'} Open Analyze for correlations and a fitted line.</p>
+      <p className="small muted">{missing === 0 ? 'Every selected row has both values.' : 'Rows missing a value are never imputed; they are listed in the table below.'} Open Analyse for correlations and a fitted line.</p>
     </div>
   )
 }
@@ -950,7 +997,7 @@ function MeasureContext({ v, title, compact, bare }: { v: VariableInfo; title?: 
       <div className="card-head">
         {bare ? <strong style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={v.header}>{label(v)}</strong> : <h3>{title ?? 'Measurement context'}</h3>}
         <span className="spacer" />
-        <button className="btn ghost sm" onClick={() => { useStore.setState({ page: 'measurements' }); sessionStorage.setItem('bari.focusVar', v.key) }}>Edit</button>
+        <button className="btn ghost sm" onClick={() => void navigate(() => { sessionStorage.setItem('bari.focusVar', v.key); useStore.setState({ page: 'measurements' }) })}>Edit</button>
       </div>
       <div className="small muted" style={{ marginBottom: 8 }} title={v.header}>
         {bare ? `Column ${v.letter}` : `${v.header} · column ${v.letter}`}
@@ -1003,10 +1050,13 @@ function SaveViewDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
   const suggested = useMemo(() => suggestViewName(snapshot, chart, filter, qc, visitIds), [snapshot, chart, filter, qc, visitIds])
   const [name, setName] = useState('')
   const [desc, setDesc] = useState('')
+  const [saving, run] = useSubmit()
   useEffect(() => {
     if (open) setName(suggested)
   }, [open, suggested])
-  const save = async () => {
+  // Enter and the button share this; while a save is in flight a second one is ignored, so no duplicate view.
+  const save = () => run(async () => {
+    if (!name.trim()) return
     try {
       await call('views:save', {
         name,
@@ -1021,9 +1071,9 @@ function SaveViewDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
     } catch (e) {
       toast('error', errorText(e))
     }
-  }
+  })
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+    <Dialog.Root open={open} onOpenChange={(o) => { if (!saving) onOpenChange(o) }}>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay" />
         <Dialog.Content className="dialog narrow" aria-describedby={undefined}>
@@ -1034,7 +1084,7 @@ function SaveViewDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
           <div className="dialog-body stack">
             <label className="field">
               Name
-              <input className="input" value={name} onChange={(e) => setName(e.target.value)} onFocus={(e) => e.target.select()} onKeyDown={(e) => e.key === 'Enter' && name.trim() && save()} autoFocus maxLength={200} data-testid="view-name" />
+              <input className="input" value={name} onChange={(e) => setName(e.target.value)} onFocus={(e) => e.target.select()} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void save() } }} autoFocus maxLength={200} data-testid="view-name" />
             </label>
             <div className="row small muted" style={{ marginTop: -6 }}>
               <Sparkles size={13} /> Suggested from your selection — press Enter to save, or type your own.
@@ -1050,8 +1100,8 @@ function SaveViewDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
           </div>
           <div className="dialog-foot">
             <span className="spacer" />
-            <button className="btn ghost" onClick={() => onOpenChange(false)}>Cancel</button>
-            <button className="btn primary" disabled={!name.trim()} onClick={save} data-testid="confirm-save-view">Save view</button>
+            <button className="btn ghost" onClick={() => onOpenChange(false)} disabled={saving}>Cancel</button>
+            <button className="btn primary" disabled={!name.trim() || saving} onClick={() => void save()} data-testid="confirm-save-view">{saving ? <Loader2 size={15} className="spin" /> : null} Save view</button>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

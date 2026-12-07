@@ -19,7 +19,7 @@ import { classifyValue, identifierText } from '@core/values'
 import { colorKey, describeColorRef, isBlackish, rgbDistance } from '@core/colors'
 import { columnLetter, normalizeHeader, variableKey, parseAddress } from '@core/hash'
 import type { XCell, XSheet, XStyle, XWorkbook } from './ooxml'
-import { getCell } from './ooxml'
+import { getCell, mergeAt, uniformRunColor } from './ooxml'
 import { findLegendSheet, parseLegend, type Legend, type LegendRule } from './legend'
 
 export interface ImportMapping {
@@ -192,11 +192,25 @@ function specimenOf(h: string): string | null {
 
 const MAJOR = new Set(['medium', 'thick', 'double'])
 
+const DEFAULT_STYLE: XStyle = {
+  font: { bold: false, italic: false, color: null },
+  fill: { pattern: null, fg: null },
+  border: { left: null, right: null, top: null, bottom: null },
+  numFmtId: 0,
+  numFmtCode: null,
+  isDateFormat: false
+}
+
+/** Style by index; an index outside cellXfs (or a workbook with no styles) falls back to the default style. */
+export function styleAt(styles: XStyle[], index: number): XStyle {
+  return styles[index] ?? styles[0] ?? DEFAULT_STYLE
+}
+
 function segmentsFrom(sheet: XSheet, styles: XStyle[], headerRow: number, maxCol: number, legend: Legend | null): { major: Segment[]; minorOf: number[]; notes: string[] } {
   const notes: string[] = []
   const style = (c: number) => {
     const cell = getCell(sheet, headerRow, c)
-    return cell ? styles[cell.style] : undefined
+    return cell ? styleAt(styles, cell.style) : undefined
   }
   const majorStarts: number[] = [1]
   const minorStarts: number[] = [1]
@@ -267,9 +281,32 @@ function sameColor(a: ColorRef | null | undefined, b: ColorRef | null | undefine
   return !!ra && !!rb && ra === rb
 }
 
-/** Default text colour (unset, automatic or theme dk1) is indistinguishable from the legend's "Black". */
-function isDefaultText(ref: ColorRef | null | undefined): boolean {
-  return !ref || ref.auto === true || ref.theme === 1 || (ref.indexed !== undefined && ref.indexed === 64)
+/**
+ * Default text colour (unset, automatic, system foreground, or theme dk1 without a tint) is indistinguishable from
+ * the legend's "Black". Theme dk1 with a tint is a grey Excel offers as "Text 1, lighter/darker": a deliberate colour.
+ */
+export function isDefaultText(ref: ColorRef | null | undefined): boolean {
+  return !ref || ref.auto === true || (ref.theme === 1 && !ref.tint) || (ref.indexed !== undefined && ref.indexed === 64)
+}
+
+/**
+ * The text Excel shows for a whole number under a custom format whose integer part has two or more "0"
+ * placeholders (e.g. "0000" shows 12 as 0012). Null when the format would not pad the number.
+ */
+export function paddedDisplay(value: number, numFmtCode: string | null): string | null {
+  if (!numFmtCode || !Number.isInteger(value) || value < 0) return null
+  const section = numFmtCode.split(';')[0].replace(/"[^"]*"/g, '').replace(/\\./g, '').replace(/\[[^\]]*\]/g, '')
+  const integerPart = section.split('.')[0]
+  const zeros = (integerPart.match(/0/g) ?? []).length
+  if (zeros < 2 || /[#?]/.test(integerPart)) return null
+  const digits = String(value)
+  return digits.length < zeros ? digits.padStart(zeros, '0') : null
+}
+
+/** A cell's effective font colour: its rich-text runs' colour when they all agree, otherwise the cell font. */
+function cellFontColor(cell: XCell | undefined, st: XStyle): ColorRef | null {
+  const runColor = uniformRunColor(cell?.rich, st.font)
+  return runColor !== undefined ? runColor : st.font.color
 }
 
 function matchSourceRule(legend: Legend | null, color: ColorRef | null): LegendRule | null {
@@ -294,7 +331,7 @@ export function buildImportModel(wb: XWorkbook, mapping: ImportMapping, sourceKi
   else if (!legend) issue('warning', 'no_legend', 'No formatting legend sheet was found. Formatting is preserved but cannot be interpreted.')
   for (const n of legend?.notes ?? []) issue('warning', 'legend_unmatched', n)
   for (const w of wb.warnings) issue('warning', 'workbook_warning', w)
-  if (wb.formulaCells) issue('info', 'formulas', `${wb.formulaCells} formula cell(s): cached values were imported; formulas are preserved as text and not recalculated.`)
+  if (wb.formulaCells) issue('info', 'formulas', `${wb.formulaCells} formula cell(s): cached values were imported where present; formulas are preserved as text and not recalculated.`)
 
   // ---- rows ----
   const dataRowNumbers: number[] = []
@@ -310,18 +347,70 @@ export function buildImportModel(wb: XWorkbook, mapping: ImportMapping, sourceKi
   const rows: ImportModel['rows'] = []
   const missingIds: string[] = []
   const missingEvents: string[] = []
+  // Missing identifiers that sit inside a merged range: the value is only in the range's top-left cell.
+  const mergedIdRanges = new Set<string>()
+  const mergedEventRanges = new Set<string>()
+  let mergedIds = 0
+  let mergedEvents = 0
+  // Numeric identifiers whose number format pads them with zeros: Excel shows 0012, the stored number is 12.
+  const paddedIds: string[] = []
+  const paddedFormats = new Set<string>()
+  let paddedExample: { shown: string; stored: string } | null = null
   const keyRows = new Map<string, number[]>()
   for (const r of dataRowNumbers) {
-    const pid = identifierText(getCell(sheet, r, mapping.participantColumn)?.value)
+    const idCell = getCell(sheet, r, mapping.participantColumn)
+    const pid = identifierText(idCell?.value)
     const ev = mapping.eventColumn ? identifierText(getCell(sheet, r, mapping.eventColumn)?.value) : '(single visit)'
-    if (!pid) missingIds.push(`${columnLetter(mapping.participantColumn)}${r}`)
-    if (!ev) missingEvents.push(`${columnLetter(mapping.eventColumn!)}${r}`)
+    if (!pid) {
+      missingIds.push(`${columnLetter(mapping.participantColumn)}${r}`)
+      const m = mergeAt(sheet, r, mapping.participantColumn)
+      if (m) {
+        mergedIds++
+        mergedIdRanges.add(m.ref)
+      }
+    }
+    if (!ev) {
+      missingEvents.push(`${columnLetter(mapping.eventColumn!)}${r}`)
+      const m = mergeAt(sheet, r, mapping.eventColumn!)
+      if (m) {
+        mergedEvents++
+        mergedEventRanges.add(m.ref)
+      }
+    }
+    if (typeof idCell?.value === 'number' && sourceKind === 'xlsx') {
+      const code = styleAt(styles, idCell.style).numFmtCode
+      const shown = paddedDisplay(idCell.value, code)
+      if (shown !== null) {
+        paddedIds.push(`${columnLetter(mapping.participantColumn)}${r}`)
+        paddedFormats.add(code!)
+        // An illustration built from the format, not from a participant's identifier.
+        if (!paddedExample) {
+          const stored = '12'.slice(0, Math.max(1, shown.length - 1))
+          paddedExample = { shown: paddedDisplay(Number(stored), code)!, stored }
+        }
+      }
+    }
     const key = `${pid}\u0000${ev}`
     keyRows.set(key, [...(keyRows.get(key) ?? []), r])
     rows.push({ rowNumber: r, participantId: pid ?? '', eventName: ev ?? '' })
   }
-  if (missingIds.length) issue('error', 'missing_ids', `${missingIds.length} row(s) have no participant identifier. Fix the source and re-import; rows are never dropped or invented.`, missingIds)
-  if (missingEvents.length) issue('error', 'missing_events', `${missingEvents.length} row(s) have no visit/event value.`, missingEvents)
+  const mergedNote = (n: number, ranges: Set<string>, what: string) => {
+    if (!n) return ''
+    const list = [...ranges]
+    return ` ${n} of them are inside merged cells (${list.slice(0, 10).join(', ')}${list.length > 10 ? ', …' : ''}), where only the first row holds the ${what}. Unmerge those cells in the source and fill the ${what} down into every row, then re-import. The app never fills values down itself.`
+  }
+  if (missingIds.length)
+    issue('error', 'missing_ids', `${missingIds.length} row(s) have no participant identifier. Fix the source and re-import; rows are never dropped or invented.${mergedNote(mergedIds, mergedIdRanges, 'identifier')}`, missingIds)
+  if (missingEvents.length) issue('error', 'missing_events', `${missingEvents.length} row(s) have no visit/event value.${mergedNote(mergedEvents, mergedEventRanges, 'visit/event value')}`, missingEvents)
+  if (paddedIds.length) {
+    const fmts = [...paddedFormats].map((f) => `"${f}"`).join(', ')
+    issue(
+      'warning',
+      'id_number_format_padding',
+      `Column ${columnLetter(mapping.participantColumn)}: ${paddedIds.length} participant identifier(s) are stored as numbers with a number format (${fmts}) that adds leading zeros, so Excel shows, for example, ${paddedExample!.shown} where the stored value ${paddedExample!.stored} is imported. Identifiers are imported as stored and are not padded. If the padded form is the real identifier, store the identifiers as text in the source; other files that use the padded form will not match these participants.`,
+      paddedIds
+    )
+  }
   const dupes = [...keyRows.entries()].filter(([, rs]) => rs.length > 1)
   if (dupes.length)
     issue(
@@ -347,11 +436,13 @@ export function buildImportModel(wb: XWorkbook, mapping: ImportMapping, sourceKi
   const dateCols: string[] = []
   const censoredCells: string[] = []
   let richHeaders = 0
+  const uncachedFormulaCells: string[] = []
+  const uncachedFormulaCols = new Set<string>()
 
   for (let c = 1; c <= maxCol; c++) {
     const letter = columnLetter(c)
     const hcell = getCell(sheet, hr, c)
-    const hstyle = hcell ? styles[hcell.style] : styles[0]
+    const hstyle = styleAt(styles, hcell?.style ?? 0)
     let header = normalizeHeader(cellText(hcell))
     if (!header) {
       blankHeaders.push(`${letter}${hr}`)
@@ -365,19 +456,26 @@ export function buildImportModel(wb: XWorkbook, mapping: ImportMapping, sourceKi
     let hasDate = false
     for (const rn of dataRowNumbers) {
       const cell = getCell(sheet, rn, c)
-      const st = cell ? styles[cell.style] : undefined
+      const st = cell ? styleAt(styles, cell.style) : undefined
       const value = classifyValue(cell?.value ?? null)
       counts[value.k]++
       if (value.k === 'text') cats.add(value.raw.trim())
       if (value.k === 'censored') censoredCells.push(`${letter}${rn}`)
       if (value.k === 'number' && typeof cell?.value === 'string') numericText.push(`${letter}${rn}`)
+      if (cell?.formula && (cell.value === null || (typeof cell.value === 'string' && cell.value === ''))) {
+        uncachedFormulaCells.push(`${letter}${rn}`)
+        uncachedFormulaCols.add(`${letter} "${header}"`)
+      }
       if (value.k === 'number' && st?.isDateFormat) hasDate = true
       colCells.push({
         value,
         sourceType: cell?.type ?? 'blank',
         formula: cell?.formula ?? null,
         numFmt: st && st.numFmtId ? st.numFmtCode ?? `builtin:${st.numFmtId}` : null,
-        fontKey: st?.font.color ? colorKey(st.font.color) : null,
+        fontKey: (() => {
+          const fc = st ? cellFontColor(cell, st) : null
+          return fc ? colorKey(fc) : null
+        })(),
         fillKey: st?.fill.pattern ? colorKey(st.fill.fg) : null
       })
     }
@@ -403,6 +501,9 @@ export function buildImportModel(wb: XWorkbook, mapping: ImportMapping, sourceKi
       : null
     const aliases: Alias[] = []
     let attribution: SourceAttribution | null = null
+    // A header coloured only through rich-text runs that all agree takes the runs' colour; mixed runs are handled below.
+    const runColor = uniformRunColor(hcell?.rich, hstyle.font)
+    const headerColor = runColor !== undefined ? runColor : hstyle.font.color
     if (legend && sourceKind === 'xlsx') {
       const italic = hstyle.font.italic
       const multi = runs && new Set(runs.filter((r) => r.text.replace(/[\s/]/g, '')).map((r) => colorKey(r.colorRef))).size > 1
@@ -437,19 +538,19 @@ export function buildImportModel(wb: XWorkbook, mapping: ImportMapping, sourceKi
       } else if (italic) {
         attribution = { source: null, mode: 'mixed_source', status: 'legend_exact', note: 'Italic header: column data acquired from multiple spreadsheets; per-cell font colours give each cell’s source.' }
       } else {
-        const rule = matchSourceRule(legend, hstyle.font.color)
+        const rule = matchSourceRule(legend, headerColor)
         if (rule) {
-          const tentative = isDefaultText(hstyle.font.color)
+          const tentative = isDefaultText(headerColor)
           attribution = {
             source: rule.source,
             mode: 'whole_column',
             status: tentative ? 'legend_tentative' : 'legend_exact',
             note: tentative
               ? `Header uses the default text colour, which is indistinguishable from the legend's "${rule.label}". Attribution is tentative.`
-              : `Header font ${describeColorRef(hstyle.font.color)} matches legend "${rule.label}" (${rule.address}).`
+              : `Header ${runColor !== undefined ? 'rich-text' : 'font'} ${describeColorRef(headerColor)} matches legend "${rule.label}" (${rule.address}).`
           }
         } else {
-          attribution = { source: null, mode: 'unresolved', status: 'unresolved', note: `Header font ${describeColorRef(hstyle.font.color)} is not described in the legend.` }
+          attribution = { source: null, mode: 'unresolved', status: 'unresolved', note: `Header ${runColor !== undefined ? 'rich-text' : 'font'} ${describeColorRef(headerColor)} is not described in the legend.` }
         }
       }
     }
@@ -488,7 +589,7 @@ export function buildImportModel(wb: XWorkbook, mapping: ImportMapping, sourceKi
       attribution,
       quasiIdentifier: role === 'measure' && QI_RE.test(headerTokens(header)),
       headerFormat: {
-        font: describeColorRef(hstyle.font.color),
+        font: describeColorRef(headerColor),
         fill: hf ? describeColorRef(hf) : null,
         italic: hstyle.font.italic,
         bold: hstyle.font.bold,
@@ -509,6 +610,15 @@ export function buildImportModel(wb: XWorkbook, mapping: ImportMapping, sourceKi
   if (blankHeaders.length) issue('warning', 'blank_headers', `${blankHeaders.length} column(s) have data but no header.`, blankHeaders)
   if (blankColumns.length) issue('info', 'blank_columns', `${blankColumns.length} column(s) contain no data. They are preserved but hidden from the measurement picker.`, blankColumns)
   if (mixedCols.length) issue('warning', 'mixed_types', `${mixedCols.length} column(s) mix numbers and text. Text entries are kept and counted as non-numeric; they are never converted.`, mixedCols)
+  if (uncachedFormulaCells.length) {
+    const cols = [...uncachedFormulaCols]
+    issue(
+      'warning',
+      'formula_no_cached_value',
+      `${uncachedFormulaCells.length} formula cell(s) in ${cols.length} column(s) have no cached value and were imported as missing (formulas are not recalculated): ${cols.slice(0, 10).join(', ')}${cols.length > 10 ? ', …' : ''}. Open and save the workbook in Excel to store the calculated values, then re-import.`,
+      uncachedFormulaCells
+    )
+  }
   if (numericText.length) issue('info', 'numbers_as_text', `${numericText.length} cell(s) store numbers as text; they are read as numbers with the original text preserved.`, numericText)
   if (dateCols.length) issue('warning', 'date_formatted', `${dateCols.length} column(s) are date-formatted; values are kept as Excel serial numbers. No visit dates are inferred.`, dateCols)
   if (censoredCells.length) issue('info', 'censored', `${censoredCells.length} censored value(s) such as "<x" were found; the bound is kept and never substituted for the value.`, censoredCells)
@@ -518,7 +628,7 @@ export function buildImportModel(wb: XWorkbook, mapping: ImportMapping, sourceKi
   if (inconsistent.length) issue('warning', 'alias_inconsistent', `${inconsistent.length} multi-source header(s) have aliases that name different tests; check the source labels.`, inconsistent.map((c) => `${c.letter}: ${c.aliases.map((a) => a.text).join(' / ')}`))
 
   // ---- cell formatting interpretations ----
-  if (legend && sourceKind === 'xlsx') applyCellFormatting(sheet, styles, legend, columns, dataRowNumbers, flags, issue)
+  if (legend && sourceKind === 'xlsx') applyCellFormatting(sheet, styles, legend, hr, columns, dataRowNumbers, flags, issue)
 
   // ---- annotations ----
   const annotations: ImportAnnotation[] = sheet.comments.map((cm) => {
@@ -589,6 +699,7 @@ function applyCellFormatting(
   sheet: XSheet,
   styles: XStyle[],
   legend: Legend,
+  headerRow: number,
   columns: ColumnModel[],
   dataRowNumbers: number[],
   flags: ImportFlag[],
@@ -607,11 +718,14 @@ function applyCellFormatting(
   columns.forEach((col, ci) => {
     if (col.role === 'blank') return
     const mixed = col.attribution?.mode === 'mixed_source' || /also italic/.test(col.attribution?.note ?? '')
-    const headerStyle = styles[getCell(sheet, 1, col.col)?.style ?? 0]
+    const headerCell = getCell(sheet, headerRow, col.col)
+    const headerStyle = styles[headerCell?.style ?? 0]
+    // Compare with the header's effective colour: its rich-text runs' colour when they agree, as attribution does.
+    const headerColor = headerStyle ? cellFontColor(headerCell, headerStyle) : null
     dataRowNumbers.forEach((rn, ri) => {
       const cell = getCell(sheet, rn, col.col)
       if (!cell) return
-      const st = styles[cell.style]
+      const st = styleAt(styles, cell.style)
       const hasValue = cell.value !== null && !(typeof cell.value === 'string' && cell.value.trim() === '')
       // Fills
       if (st.fill.pattern && st.fill.fg) {
@@ -625,7 +739,7 @@ function applyCellFormatting(
       }
       // Fonts
       if (!hasValue) return
-      const fc = st.font.color
+      const fc = cellFontColor(cell, st)
       const rule = matchSourceRule(legend, fc)
       if (mixed) {
         if (rule) {
@@ -643,7 +757,7 @@ function applyCellFormatting(
           flags.push({ row: ri, col: ci, kind: 'unresolved_font', status: 'unresolved', category: null, formatKey: `font:${colorKey(fc)}`, detail: `Font ${describeColorRef(fc)} in a mixed-source column is not described in the legend.` })
           unresolvedFonts.push(`${col.letter}${rn}`)
         }
-      } else if (fc && !isDefaultText(fc) && !sameColor(fc, headerStyle.font.color) && !(isBlackish(fc.resolved ?? null) && isBlackish(headerStyle.font.color?.resolved ?? null))) {
+      } else if (fc && !isDefaultText(fc) && !sameColor(fc, headerColor) && !(isBlackish(fc.resolved ?? null) && isBlackish(headerColor?.resolved ?? null))) {
         if (rule) {
           flags.push({ row: ri, col: ci, kind: 'cell_source', status: 'needs_review', category: null, formatKey: `font:${colorKey(fc)}`, detail: `Cell font ${describeColorRef(fc)} suggests ${rule.source}, which differs from the column attribution.` })
         } else {

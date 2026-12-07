@@ -1,14 +1,16 @@
 // Electron main process: hardened window, offline enforcement, validated IPC.
 import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, protocol, session, nativeTheme, type IpcMainInvokeEvent } from 'electron'
-import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync, mkdtempSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { removeTree } from './fsutil'
 import { join, normalize, sep, basename, dirname } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { schemas, type IpcResult } from '@shared/ipc'
 import { CHANNELS, type ChannelName } from '@shared/channels'
-import { Project, ProjectLockedError, syncFolderWarning } from './project'
+import { lockedMessage, Project, ProjectLockedError, syncFolderWarning } from './project'
+import { ProjectTokens } from './pendingTokens'
 import { commitImport, inspect, parseSource, previewMapping, validate, type ParsedSource } from './importService'
-import { buildSnapshot, buildSnapshotCuration, listVersions } from './snapshot'
+import { assertKnownMetadataVersion, buildSnapshot, buildSnapshotCuration, listVersions } from './snapshot'
 import * as curation from './curation'
 import * as views from './views'
 import * as boards from './boards'
@@ -47,9 +49,10 @@ let settings: Settings
 
 // ---------- state ----------
 let current: Project | null = null
-const pendingImports = new Map<string, ParsedSource>()
-/** Data dictionaries read and waiting for the researcher to apply or discard them. */
-const pendingDictionaries = new Map<string, ParsedDictionary>()
+/** Files read for import, waiting for the researcher to commit or discard them. Bound to the project they were read for. */
+const pendingImports = new ProjectTokens<ParsedSource>()
+/** Data dictionaries read and waiting for the researcher to apply or discard them. Bound to the project, like imports. */
+const pendingDictionaries = new ProjectTokens<ParsedDictionary>()
 /** Encrypted backups waiting for a passphrase: opaque token to file path, so the renderer never handles the path. */
 const pendingRestores = new Map<string, string>()
 const blockedRequests: { url: string; at: string }[] = []
@@ -60,6 +63,20 @@ function requireProject(): Project {
   return current
 }
 const author = () => settings.authorLabel.trim() || null
+
+/**
+ * Closes the open project, if any, and makes `next` the open one. Pending import and dictionary tokens belong to the
+ * project they were issued for, so they are all dropped here: a token from project A can never be committed into B.
+ */
+function switchProject(next: () => Project | null) {
+  pendingImports.clear()
+  pendingDictionaries.clear()
+  if (current) {
+    current.close()
+    current = null
+  }
+  current = next()
+}
 
 function remember(p: Project) {
   settings.recent = [{ id: p.info.id, path: p.dir, name: p.info.name, openedAt: new Date().toISOString() }, ...settings.recent.filter((r) => r.path !== p.dir)].slice(0, 12)
@@ -84,17 +101,13 @@ function projectState() {
 }
 
 function openProjectAt(dir: string) {
-  if (current) {
-    current.close()
-    current = null
-  }
   try {
-    current = Project.open(dir)
+    switchProject(() => Project.open(dir))
   } catch (e) {
-    if (e instanceof ProjectLockedError) throw new Error(`${e.message} If that session crashed, close other copies of the app and try again; the lock clears automatically on this computer.`)
+    if (e instanceof ProjectLockedError) throw new Error(lockedMessage(e))
     throw e
   }
-  remember(current)
+  remember(current!)
   return projectState()
 }
 
@@ -112,10 +125,7 @@ function demoWorkbookPath(): string {
 function openDemo() {
   const base = join(app.getPath('userData'), 'demo')
   if (current?.dir.startsWith(base)) return projectState()
-  if (current) {
-    current.close()
-    current = null
-  }
+  switchProject(() => null)
   removeTree(base)
   mkdirSync(base, { recursive: true })
   const p = Project.create(base, 'Synthetic demo')
@@ -154,12 +164,8 @@ const handlers: Partial<Record<ChannelName, Handler>> = {
   'project:create': async (p) => {
     const parent = await pickDirectory('Choose where to create the project folder')
     if (!parent) return null
-    if (current) {
-      current.close()
-      current = null
-    }
-    current = Project.create(parent, p.name)
-    remember(current)
+    switchProject(() => Project.create(parent, p.name))
+    remember(current!)
     return projectState()
   },
   'project:open': async () => {
@@ -167,8 +173,7 @@ const handlers: Partial<Record<ChannelName, Handler>> = {
     return dir ? openProjectAt(dir) : null
   },
   'project:close': () => {
-    current?.close()
-    current = null
+    switchProject(() => null)
     return null
   },
   'project:openDemo': () => openDemo(),
@@ -179,8 +184,7 @@ const handlers: Partial<Record<ChannelName, Handler>> = {
     const path = r.filePaths[0]
     if (statSync(path).size > 200 * 1024 * 1024) throw new Error('This file is larger than the supported 200 MB limit.')
     const src = parseSource(new Uint8Array(readFileSync(path)), basename(path))
-    const token = randomUUID()
-    pendingImports.set(token, src)
+    const token = pendingImports.issue(project.dir, src)
     return { token, ...inspect(project, src) }
   },
   'import:preview': (p) => previewMapping(requireProject(), pending(p.token), p.sheetName, p.headerRow),
@@ -207,7 +211,11 @@ const handlers: Partial<Record<ChannelName, Handler>> = {
   'data:versions': () => listVersions(requireProject()),
   'data:snapshot': (p) => buildSnapshot(requireProject(), p.datasetVersionId, p.asOf ?? undefined),
   'data:curation': (p) => buildSnapshotCuration(requireProject(), p.datasetVersionId, p.asOf ?? undefined),
-  'data:formatGroups': (p) => curation.formatGroups(requireProject(), p.datasetVersionId, p.asOf ?? requireProject().metadataVersion()),
+  'data:formatGroups': (p) => {
+    const project = requireProject()
+    if (p.asOf !== null && p.asOf !== undefined) assertKnownMetadataVersion(project, p.asOf)
+    return curation.formatGroups(project, p.datasetVersionId, p.asOf ?? project.metadataVersion())
+  },
   'data:importReport': (p) => {
     const r = requireProject().db.get<any>('SELECT import_report_json, legend_json, segments_json FROM dataset_version WHERE id = ?', p.datasetVersionId)
     if (!r) throw new Error('Dataset version not found.')
@@ -226,7 +234,11 @@ const handlers: Partial<Record<ChannelName, Handler>> = {
   'curation:setExclusion': (p) => curation.setCellExclusion(requireProject(), { ...p, author: author() }),
   'curation:nameSegment': (p) => curation.nameSegment(requireProject(), { ...p, author: author() }),
   'curation:setStudyContext': (p) => curation.setStudyContext(requireProject(), { ...p, author: author() }),
-  'curation:getStudyContext': (p) => curation.getStudyContext(requireProject(), p.datasetVersionId, p.asOf ?? requireProject().metadataVersion()),
+  'curation:getStudyContext': (p) => {
+    const project = requireProject()
+    if (p.asOf !== null && p.asOf !== undefined) assertKnownMetadataVersion(project, p.asOf)
+    return curation.getStudyContext(project, p.datasetVersionId, p.asOf ?? project.metadataVersion())
+  },
   'curation:history': (p) => curation.history(requireProject(), p.datasetVersionId, { target: p.target, kind: p.kind }),
   'dictionary:pick': async (p) => {
     const project = requireProject()
@@ -234,12 +246,11 @@ const handlers: Partial<Record<ChannelName, Handler>> = {
     if (r.canceled || !r.filePaths[0]) return null
     if (statSync(r.filePaths[0]).size > 20 * 1024 * 1024) throw new Error('This file is larger than a data dictionary should be (20 MB limit).')
     const dict = readDictionary(new Uint8Array(readFileSync(r.filePaths[0])))
-    const token = randomUUID()
-    pendingDictionaries.set(token, dict)
+    const token = pendingDictionaries.issue(project.dir, dict)
     return { token, fileName: basename(r.filePaths[0]), sha256: dict.sha256, plan: planFor(project, p.datasetVersionId, dict) }
   },
   'dictionary:apply': (p) => {
-    const dict = pendingDictionaries.get(p.token)
+    const dict = pendingDictionaries.get(current?.dir ?? null, p.token)
     if (!dict) throw new Error('This data dictionary is no longer loaded. Choose the file again.')
     const result = applyDictionary(requireProject(), p.datasetVersionId, dict, author())
     pendingDictionaries.delete(p.token)
@@ -320,7 +331,7 @@ const handlers: Partial<Record<ChannelName, Handler>> = {
 }
 
 function pending(token: string): ParsedSource {
-  const s = pendingImports.get(token)
+  const s = pendingImports.get(current?.dir ?? null, token)
   if (!s) throw new Error('This import session expired. Choose the file again.')
   return s
 }
@@ -404,20 +415,29 @@ function installSecurity() {
   })
 }
 
-/** Self-test: load the bundled renderer in a hidden window and wait for the welcome screen via the real IPC bridge. */
+/**
+ * Self-test: load the bundled renderer in a hidden window and wait for the welcome screen via the real IPC bridge.
+ * The limit is generous because the first launch under Rosetta (CI's Intel check) translates Chromium's helper
+ * processes before they start; a normal launch takes a second or two. The 180 s self-test watchdog still applies.
+ */
+const UI_SMOKE_LIMIT_MS = 90_000
 async function uiSmoke(): Promise<string> {
   createWindow(false)
   const wc = mainWindow!.webContents
-  const deadline = Date.now() + 20000
-  while (Date.now() < deadline) {
-    const state = await wc.executeJavaScript(`({ text: document.body ? document.body.innerText : '', bridge: typeof window.bari?.invoke === 'function', url: location.href })`).catch(() => null)
+  const started = Date.now()
+  let last = 'no response from the window'
+  while (Date.now() - started < UI_SMOKE_LIMIT_MS) {
+    // A renderer that is still starting may not answer at all, so each look is bounded too.
+    const probe = wc.executeJavaScript(`({ text: document.body ? document.body.innerText : '', bridge: typeof window.bari?.invoke === 'function', url: location.href })`).catch(() => null)
+    const state = await Promise.race([probe, new Promise<null>((r) => setTimeout(() => r(null), 5000))])
+    if (state) last = `${state.url}; IPC bridge ${state.bridge ? 'available' : 'missing'}; ${state.text.trim() ? 'page has text' : 'page is empty'}`
     if (state && state.bridge && state.text.includes('Open synthetic demo')) {
       mainWindow!.destroy()
-      return `renderer loaded from ${state.url}; IPC bridge available; welcome screen rendered`
+      return `renderer loaded from ${state.url} in ${((Date.now() - started) / 1000).toFixed(1)} s; IPC bridge available; welcome screen rendered`
     }
     await new Promise((r) => setTimeout(r, 250))
   }
-  throw new Error('Renderer did not reach the welcome screen within 20 s')
+  throw new Error(`Renderer did not reach the welcome screen within ${UI_SMOKE_LIMIT_MS / 1000} s (last seen: ${last})`)
 }
 
 function createWindow(visible = true) {
@@ -461,8 +481,34 @@ if (process.env.BARI_USER_DATA) {
   // Stop macOS App Nap from suspending the test app while its window is hidden.
   app.whenReady().then(() => powerSaveBlocker.start('prevent-app-suspension'))
 }
+// `--self-test` and `--verify-project` are short commands that must work while the app itself is open. A second copy
+// that shares the first one's settings folder never becomes ready (it hung until killed), so each of these runs gets a
+// private, temporary profile and does not ask for the single-instance lock. Neither reads or writes user settings.
+const standalone = process.argv.includes('--self-test') || process.argv.includes('--verify-project')
+if (standalone && !process.env.BARI_USER_DATA) {
+  // Clear profiles left by earlier runs that could not tidy up (a crash, or Chromium still writing as it closed).
+  try {
+    for (const name of readdirSync(tmpdir())) {
+      const old = join(tmpdir(), name)
+      if (name.startsWith('bari-standalone-') && Date.now() - statSync(old).mtimeMs > 10 * 60 * 1000) removeTree(old)
+    }
+  } catch {
+    /* tidying is best effort */
+  }
+  const profile = mkdtempSync(join(tmpdir(), 'bari-standalone-'))
+  app.setPath('userData', profile)
+  const tidy = () => {
+    try {
+      removeTree(profile)
+    } catch {
+      /* swept on a later run */
+    }
+  }
+  app.on('quit', tidy)
+  process.on('exit', tidy)
+}
 app.enableSandbox()
-if (!app.requestSingleInstanceLock() && !process.argv.includes('--self-test') && !process.argv.includes('--verify-project')) app.quit()
+if (!standalone && !app.requestSingleInstanceLock()) app.quit()
 
 app.on('second-instance', () => {
   if (mainWindow) {

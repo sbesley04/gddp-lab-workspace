@@ -58,6 +58,8 @@ interface State {
   qcExclude: QcCategory[]
   chart: ChartConfig
   highlight: number[] // row indexes (linked brushing)
+  /** Row under the pointer in an observation table: enlarged on the chart, never treated as a selection. */
+  hover: number | null
   inspected: { row: number; variable: number | null } | null
   participantDrawer: string | null
   importOpen: boolean
@@ -79,6 +81,7 @@ interface State {
   setVisits: (v: string[] | 'all') => void
   setChart: (c: Partial<ChartConfig>) => void
   setHighlight: (rows: number[]) => void
+  setHover: (row: number | null) => void
   inspect: (i: { row: number; variable: number | null } | null) => void
   openParticipant: (pid: string | null) => void
   setImportOpen: (b: boolean) => void
@@ -105,6 +108,53 @@ function pickDefaults(s: DatasetSnapshot): Partial<ChartConfig> {
 
 let toastSeq = 0
 
+/**
+ * "Can leave?" checks. A page with work that would be lost (e.g. unsaved metadata edits) registers one; navigation
+ * that would unmount or reload that work (another page, another dataset version, closing the project, the import
+ * wizard's commit) awaits canLeave() first. A guard returns false to stay. Saving and reloading after a curation edit
+ * is not navigation and is not guarded.
+ */
+type LeaveGuard = () => boolean | Promise<boolean>
+const leaveGuards = new Set<LeaveGuard>()
+let pendingLeave: Promise<boolean> | null = null
+
+export function registerLeaveGuard(fn: LeaveGuard): () => void {
+  leaveGuards.add(fn)
+  return () => void leaveGuards.delete(fn)
+}
+
+/** Resolves false if any registered guard declines. Concurrent requests share one answer (one dialog). */
+export function canLeave(): Promise<boolean> {
+  if (leaveGuards.size === 0) return Promise.resolve(true)
+  if (pendingLeave) return pendingLeave
+  pendingLeave = (async () => {
+    try {
+      for (const g of [...leaveGuards]) if (!(await g())) return false
+      return true
+    } finally {
+      pendingLeave = null
+    }
+  })()
+  return pendingLeave
+}
+
+/**
+ * The one way to navigate: page, dataset version, saved view, or a chart change that comes with a page switch. The
+ * change runs only after every leave guard agrees, so a declined switch leaves everything as it was. Without guards
+ * it runs at once (synchronously). Resolves whether the change was made.
+ */
+export function navigate(change: () => void | Promise<void>): Promise<boolean> {
+  if (leaveGuards.size === 0) {
+    const r = change()
+    return r ? r.then(() => true) : Promise.resolve(true)
+  }
+  return canLeave().then(async (ok) => {
+    if (!ok) return false
+    await change()
+    return true
+  })
+}
+
 export const useStore = create<State>((set, get) => ({
   project: null,
   page: 'overview',
@@ -118,6 +168,7 @@ export const useStore = create<State>((set, get) => ({
   qcExclude: [...DEFAULT_QC_POLICY.exclude],
   chart: defaultChart(),
   highlight: [],
+  hover: null,
   inspected: null,
   participantDrawer: null,
   importOpen: false,
@@ -127,9 +178,12 @@ export const useStore = create<State>((set, get) => ({
   toasts: [],
   authorLabel: '',
 
-  setPage: (page) => set({ page }),
+  setPage: (page) => {
+    if (page === get().page) return
+    void navigate(() => set({ page }))
+  },
   setProject: async (project) => {
-    set({ project, snapshot: null, versionId: null, asOf: null, viewContext: null, filter: emptyFilter(), qcExclude: [...DEFAULT_QC_POLICY.exclude], visitIds: 'all', chart: defaultChart(), highlight: [], inspected: null })
+    set({ project, snapshot: null, versionId: null, asOf: null, viewContext: null, filter: emptyFilter(), qcExclude: [...DEFAULT_QC_POLICY.exclude], visitIds: 'all', chart: defaultChart(), highlight: [], hover: null, inspected: null })
     if (project?.versions[0]) await get().loadVersion(project.versions[0].id)
   },
   refreshProject: async () => {
@@ -149,7 +203,7 @@ export const useStore = create<State>((set, get) => ({
         snapshot = { ...prev, metadataVersion: c.metadataVersion, variables: c.variables, flags: c.flags }
       } else snapshot = await call<DatasetSnapshot>('data:snapshot', { datasetVersionId: id, asOf })
       const chart = sameVersion ? get().chart : { ...defaultChart(), ...pickDefaults(snapshot) }
-      set({ snapshot, versionId: id, asOf, chart, ...(sameVersion ? {} : { filter: emptyFilter(), visitIds: 'all' as const, highlight: [], inspected: null }) })
+      set({ snapshot, versionId: id, asOf, chart, ...(sameVersion ? {} : { filter: emptyFilter(), visitIds: 'all' as const, highlight: [], hover: null, inspected: null }) })
     } finally {
       set({ loading: false })
     }
@@ -159,11 +213,12 @@ export const useStore = create<State>((set, get) => ({
     if (versionId) await get().loadVersion(versionId, asOf)
     await get().refreshProject()
   },
-  setFilter: (filter) => set({ filter, highlight: [] }),
+  setFilter: (filter) => set({ filter, highlight: [], hover: null }),
   setQcExclude: (qcExclude) => set({ qcExclude }),
   setVisits: (visitIds) => set({ visitIds }),
   setChart: (c) => set({ chart: { ...get().chart, ...c } }),
   setHighlight: (highlight) => set({ highlight }),
+  setHover: (hover) => set({ hover }),
   inspect: (inspected) => set({ inspected }),
   openParticipant: (participantDrawer) => set({ participantDrawer }),
   setImportOpen: (importOpen) => set({ importOpen }),
@@ -179,6 +234,7 @@ export const useStore = create<State>((set, get) => ({
   },
   dismissToast: (id) => set({ toasts: get().toasts.filter((t) => t.id !== id) }),
   applyView: async (view, useCurrent = false) => {
+    if (!(await canLeave())) return
     const sel = view.spec.selection
     await get().loadVersion(sel.datasetVersionId, useCurrent ? null : view.metadataVersion)
     set({

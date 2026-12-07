@@ -198,8 +198,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .project-card .sub { color: var(--text-3); font-size: 12px; }
 
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-radius: var(--r-xl); overflow: hidden; }
-.topbar { display: flex; align-items: center; gap: 12px; padding: 14px 18px 10px; min-height: 64px; }
-.topbar h2 { margin: 0; font-family: var(--font-display); font-size: 25px; font-weight: 760; letter-spacing: -0.025em; }
+.topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 14px 18px 10px; min-height: 64px; }
+.topbar > .row { flex-wrap: wrap; justify-content: flex-end; }
+.topbar .seg button, .topbar .btn { white-space: nowrap; }
+.topbar h2 { white-space: nowrap; margin: 0; font-family: var(--font-display); font-size: 25px; font-weight: 760; letter-spacing: -0.025em; }
 .topbar .subtitle { color: var(--text-3); font-size: 13.5px; margin-top: 1px; }
 .topbar .spacer { flex: 1; }
 .content { flex: 1; overflow: auto; padding: 4px 18px 18px; min-height: 0; }
@@ -228,7 +230,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .btn.icon { width: 34px; padding: 0; justify-content: center; }
 .btn.sm.icon { width: 28px; }
 .seg { display: inline-flex; padding: 3px; border-radius: 12px; background: var(--sunken); border: 1px solid var(--hairline); gap: 2px; }
-.seg button { border: 0; background: transparent; padding: 5px 12px; border-radius: 9px; cursor: pointer; color: var(--text-2); font-weight: 560; display: inline-flex; align-items: center; gap: 6px; }
+.seg button { white-space: nowrap; border: 0; background: transparent; padding: 5px 12px; border-radius: 9px; cursor: pointer; color: var(--text-2); font-weight: 560; display: inline-flex; align-items: center; gap: 6px; }
 .seg button[aria-pressed='true'] { background: var(--paper-solid); color: var(--text); box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.6); }
 .input, select.input, textarea.input {
   height: 34px; padding: 0 11px; border-radius: 10px; border: 1px solid var(--hairline-strong); background: var(--paper); outline: none; min-width: 0;
@@ -421,6 +423,13 @@ pre.preview { margin: 0; padding: 12px 14px; font-family: var(--mono); font-size
 /* ---------- metadata form ---------- */
 .meta-row { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; gap: 14px; align-items: start; padding: 11px 8px; border-bottom: 1px solid var(--hairline); border-radius: 10px; transition: background 0.2s; }
 .meta-row:last-of-type { border-bottom: 0; }
+/* The detail column is narrow at the minimum window size: stack label, value and status instead of squeezing the value. */
+.meta-form { container-type: inline-size; }
+@container (max-width: 560px) {
+  .meta-row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .meta-label { flex-direction: row; align-items: center; padding-top: 0; }
+  .status-seg { justify-self: start; }
+}
 .meta-row.dirty { background: color-mix(in srgb, var(--accent) 6%, transparent); }
 .meta-label { display: flex; flex-direction: column; gap: 4px; padding-top: 7px; font-weight: 620; align-items: flex-start; }
 .status-seg { margin-top: 1px; }
@@ -476,3 +485,9 @@ pre.preview { margin: 0; padding: 12px 14px; font-family: var(--mono); font-size
 .tour-dots span.on { background: var(--accent); width: 16px; }
 table.data th.sticky2, table.data td.sticky2 { left: 140px; box-shadow: 1px 0 0 var(--hairline-strong); }
 table.data td.cell { overflow: hidden; text-overflow: ellipsis; }
+
+/* A heading-sized control that opens something (e.g. a board card), styled as text but focusable. */
+.link-button { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; text-align: left; }
+.link-button:hover { color: var(--accent); }
+/* A table value that opens the inspector: looks like the cell text, reachable with Tab. */
+.cell-btn { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; cursor: pointer; text-align: inherit; width: 100%; display: inline-flex; align-items: center; justify-content: flex-end; }

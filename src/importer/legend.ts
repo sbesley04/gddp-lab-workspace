@@ -4,7 +4,7 @@
 import type { ColorRef } from '@core/types'
 import { colorKey, describeColorRef } from '@core/colors'
 import type { XSheet, XStyle, XWorkbook } from './ooxml'
-import { getCell } from './ooxml'
+import { getCell, uniformRunColor } from './ooxml'
 
 export type LegendKind =
   | 'source'
@@ -76,7 +76,9 @@ export function parseLegend(wb: XWorkbook, sheet: XSheet): Legend {
     const b = clean(getCell(sheet, r, 2)?.value)
     const c = clean(getCell(sheet, r, 3)?.value)
     const style: XStyle | undefined = a ? wb.styles[a.style] : undefined
-    const font = style ? { color: style.font.color, bold: style.font.bold, italic: style.font.italic } : null
+    // A label coloured only through its rich-text runs (cell font left black) is read by the runs' colour when they agree.
+    const runColor = style ? uniformRunColor(a?.rich, style.font) : undefined
+    const font = style ? { color: runColor !== undefined ? runColor : style.font.color, bold: style.font.bold, italic: style.font.italic } : null
     const fill = style?.fill.pattern ? style.fill.fg : null
     let kind: LegendKind = 'unknown'
     let source: string | null = null

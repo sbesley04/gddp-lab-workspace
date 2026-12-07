@@ -2,8 +2,9 @@
 // would set; the main process writes the revisions. A dictionary describes fields (label, form, choices, identifier
 // flag). It does not describe units, specimens or assays, so those stay unknown: a unit is never assumed.
 //
-// Nothing a curator has already set is replaced. Proposed values are recorded as tentative, with the dictionary named
-// as their origin, and remain ordinary append-only revisions that a curator can confirm or change.
+// Nothing a curator has already set is replaced. Values an earlier dictionary set may be replaced by a later one.
+// Proposed values are recorded as tentative, with the dictionary named as their origin, and remain ordinary
+// append-only revisions that a curator can confirm or change.
 
 import type { DatasetSnapshot, MetaFieldName, VariableInfo } from './types'
 
@@ -139,7 +140,17 @@ export interface DictionaryPlan {
 
 const FIELDS: MetaFieldName[] = ['displayLabel', 'area', 'definition', 'source']
 
-/** A value set by a person (or an earlier dictionary import) rather than derived from the header by the importer. */
+/** The reason written on every revision a dictionary import makes. The snapshot recognises dictionary values by it. */
+export const dictionaryReason = (sha256: string) => `REDCap data dictionary (SHA-256 ${sha256.slice(0, 12)}…)`
+export const DICTIONARY_REASON_RE = /^REDCap data dictionary \(SHA-256 ([0-9a-f]{12})…\)$/
+
+/** How the snapshot labels the provenance of a value that a data dictionary import set. */
+export const DICTIONARY_PROVENANCE = 'Data dictionary'
+
+/**
+ * A value a person set. Values from an earlier dictionary import ("Data dictionary · …") are not: a later
+ * dictionary may replace them. Header-derived values from the importer are not either.
+ */
 const curatorSet = (v: VariableInfo, field: MetaFieldName) => v.meta[field].provenance.startsWith('Curator')
 
 export function planDictionary(snapshot: DatasetSnapshot, fields: RedcapField[]): DictionaryPlan {

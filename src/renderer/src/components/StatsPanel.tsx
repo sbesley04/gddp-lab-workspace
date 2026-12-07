@@ -310,9 +310,9 @@ export function DistributionStats({ data, measure, group, chart, snapshot, onCha
                     <td>{p.a} − {p.b}</td>
                     <td className="num">{p.t ? `${fmt(p.t.diff)} ${fmtCi(p.t.ci)}` : '—'}</td>
                     <td className="num">{p.t ? formatP(p.t.p).replace('= ', '') : '—'}</td>
-                    <td className="num"><strong>{p.t ? formatP(res.many!.holmT[i]).replace('= ', '') : '—'}</strong></td>
+                    <td className="num">{p.t ? formatP(res.many!.holmT[i]).replace('= ', '') : '—'}</td>
                     <td className="num">{p.mw ? formatP(p.mw.p).replace('= ', '') : '—'}</td>
-                    <td className="num"><strong>{p.mw ? formatP(res.many!.holmMw[i]).replace('= ', '') : '—'}</strong></td>
+                    <td className="num">{p.mw ? formatP(res.many!.holmMw[i]).replace('= ', '') : '—'}</td>
                   </tr>
                 ))}
               </tbody>

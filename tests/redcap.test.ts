@@ -10,7 +10,7 @@ import { buildSnapshot } from '../src/main/snapshot'
 import { editVariableMeta, history, setQuasiIdentifier } from '../src/main/curation'
 import { applyDictionary, planFor, readDictionary } from '../src/main/dictionary'
 import { verifyIntegrity } from '../src/main/integrity'
-import { DictionaryError, describeField, parseChoices, parseRedcapDictionary } from '@core/redcapDictionary'
+import { DictionaryError, describeField, dictionaryReason, parseChoices, parseRedcapDictionary } from '@core/redcapDictionary'
 
 const enc = (s: string) => new TextEncoder().encode(s)
 
@@ -131,7 +131,7 @@ describe('REDCap data dictionary', () => {
 
     const age = v('age')
     expect(age.meta.displayLabel).toMatchObject({ value: 'Age at enrolment', status: 'tentative' })
-    expect(age.meta.displayLabel.provenance).toMatch(/Curator · Test RA · .* · REDCap data dictionary \(SHA-256 [0-9a-f]{12}…\)/)
+    expect(age.meta.displayLabel.provenance).toMatch(/^Data dictionary · Test RA · .* · REDCap data dictionary \(SHA-256 [0-9a-f]{12}…\)$/)
     expect(age.meta.area.value).toBe('Demographics')
     expect(age.meta.unit).toMatchObject({ value: null, status: 'unknown' }) // never assumed
     expect(v('site_notes').quasiIdentifier).toBe(true)
@@ -157,5 +157,39 @@ describe('REDCap data dictionary', () => {
     setQuasiIdentifier(project, { datasetVersionId: versionId, varKey: v('site_notes').key, value: false, author: 'Curator A', reason: 'decided' })
     expect(v('site_notes').quasiIdentifier).toBe(false)
     expect(planFor(project, versionId, dict).quasiIdentifiers).toEqual([])
+  })
+
+  it('lets a corrected dictionary replace earlier dictionary values, never a curator value', () => {
+    const corrected = readDictionary(enc(DICTIONARY.replace('"Age at enrolment"', '"Age at consent"').replace('"PHQ-9 <b>total</b> score"', '"PHQ-9 sum score"')))
+    // A curator who types the dictionary's reason by hand is still a curator: there is no matching audit entry.
+    editVariableMeta(project, { datasetVersionId: versionId, varKey: v('sex').key, field: 'displayLabel', value: 'Sex', status: 'confirmed', author: 'Curator A', reason: dictionaryReason(corrected.sha256) })
+    expect(v('sex').meta.displayLabel.provenance).toMatch(/^Curator · Curator A/)
+    const plan = planFor(project, versionId, corrected)
+    const to = (header: string, field: string) => plan.changes.find((c) => c.header === header && c.field === field)?.to
+    expect(to('age', 'displayLabel')).toBe('Age at consent')
+    expect(to('age', 'definition')).toMatch(/^Age at consent\./)
+    expect(plan.kept.map((k) => `${k.header}.${k.field}`).sort()).toEqual(['phq_total.displayLabel', 'sex.displayLabel'])
+    const before = project.db.get<{ n: number }>('SELECT COUNT(*) n FROM revision')!.n
+    applyDictionary(project, versionId, corrected, 'Test RA')
+    expect(v('age').meta.displayLabel).toMatchObject({ value: 'Age at consent', status: 'tentative', provenance: expect.stringMatching(/^Data dictionary · Test RA/) })
+    expect(v('phq_total').meta.displayLabel).toMatchObject({ value: 'PHQ-9 total', status: 'confirmed', provenance: expect.stringMatching(/^Curator · Curator A/) })
+    expect(v('sex').meta.displayLabel.value).toBe('Sex')
+    // Append-only: earlier revisions are untouched, the new ones are chained.
+    expect(project.db.get<{ n: number }>('SELECT COUNT(*) n FROM revision')!.n).toBe(before + plan.changes.length)
+    expect(history(project, versionId, { target: v('age').key }).filter((h) => h.field === 'displayLabel').map((h) => h.value)).toEqual(expect.arrayContaining(['Age at enrolment', 'Age at consent']))
+    expect(verifyIntegrity(project.db).ok).toBe(true)
+  })
+
+  it('still recognises dictionary values carried over to a re-imported version', () => {
+    const src = parseSource(enc(RECORDS), 'synthetic_redcap_export.csv')
+    const sheet = src.wb.sheets[0].name
+    const model = validate(src, { sheetName: sheet, headerRow: 1, participantColumn: 1, eventColumn: 2 })
+    const v2 = commitImport(project, src, model, { authorLabel: 'Test RA', carryOverFrom: versionId }).datasetVersionId
+    const at = (header: string) => buildSnapshot(project, v2).variables.find((x) => x.header === header)!
+    expect(at('age').meta.displayLabel).toMatchObject({ value: 'Age at consent', provenance: expect.stringMatching(/^Data dictionary · Test RA · .* · Carried over from dataset v1/) })
+    expect(at('phq_total').meta.displayLabel.provenance).toMatch(/^Curator · Test RA · .* · Carried over/)
+    const plan = planFor(project, v2, readDictionary(enc(DICTIONARY)))
+    expect(plan.changes.find((c) => c.header === 'age' && c.field === 'displayLabel')?.to).toBe('Age at enrolment')
+    expect(plan.kept.map((k) => `${k.header}.${k.field}`).sort()).toEqual(['phq_total.displayLabel', 'sex.displayLabel'])
   })
 })

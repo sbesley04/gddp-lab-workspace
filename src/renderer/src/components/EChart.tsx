@@ -24,24 +24,59 @@ interface Props {
   ariaLabel: string
   height?: number | string
   minWidth?: number
+  /** Keep "select area" mode on across option updates (the chart is rebuilt with notMerge, which resets the brush). */
+  brush?: boolean
+  /**
+   * Identifies what the drawn area refers to (measures, scales, transforms, selection). The area is stored in data
+   * units, so when this changes it no longer means anything: it is dropped instead of being re-applied to new axes.
+   */
+  brushKey?: string
 }
 
 /** ECharts with the SVG renderer: crisp, inspectable output and lossless SVG export. */
-export const EChart = forwardRef<EChartHandle, Props>(function EChart({ option, onPointClick, onBrush, ariaLabel, height, minWidth }, ref) {
+export const EChart = forwardRef<EChartHandle, Props>(function EChart({ option, onPointClick, onBrush, ariaLabel, height, minWidth, brush, brushKey }, ref) {
   const host = useRef<HTMLDivElement>(null)
   const chart = useRef<echarts.ECharts | null>(null)
   const handlers = useRef({ onPointClick, onBrush })
   handlers.current = { onPointClick, onBrush }
   const latest = useRef(option)
   latest.current = option
+  // Brush state survives setOption: whether the mode is on, the last drawn areas, and the last selection reported.
+  const brushOn = useRef(false)
+  const brushAreas = useRef<unknown[]>([])
+  const lastSelected = useRef<string>('')
+  const restoring = useRef(false)
+
+  const applyBrush = (on: boolean, restoreAreas: boolean) => {
+    const c = chart.current
+    if (!c) return
+    brushOn.current = on
+    if (restoreAreas) restoring.current = true
+    c.dispatchAction({ type: 'takeGlobalCursor', key: 'brush', brushOption: on ? { brushType: 'rect', brushMode: 'single' } : { brushType: false } })
+    if (!on) {
+      brushAreas.current = []
+      c.dispatchAction({ type: 'brush', areas: [] })
+    } else if (restoreAreas && brushAreas.current.length) {
+      c.dispatchAction({ type: 'brush', areas: brushAreas.current })
+    }
+  }
 
   useEffect(() => {
     const el = host.current!
     const c = echarts.init(el, undefined, { renderer: 'svg' })
     chart.current = c
     c.on('click', (p: any) => handlers.current.onPointClick?.(p.data))
+    c.on('brush', (p: any) => {
+      if (brushOn.current && Array.isArray(p.areas)) brushAreas.current = p.areas
+    })
     c.on('brushSelected', (p: any) => {
       const idx: number[] = p.batch?.[0]?.selected?.flatMap((s: any) => s.dataIndex.map((i: number) => s.seriesIndex * 1e6 + i)) ?? []
+      // Restoring the brush after an option update re-reports the same selection; skip it so updates cannot loop.
+      const key = idx.join(',')
+      const skip = restoring.current && key === lastSelected.current
+      restoring.current = false
+      lastSelected.current = key
+      if (skip) return
       handlers.current.onBrush?.(idx)
     })
     const ro = new ResizeObserver(() => c.resize())
@@ -52,9 +87,29 @@ export const EChart = forwardRef<EChartHandle, Props>(function EChart({ option, 
     }
   }, [])
 
+  // Declared before the option effect so that, when both change together, the old area is gone before restoring.
+  const firstKey = useRef(true)
+  useEffect(() => {
+    if (firstKey.current) {
+      firstKey.current = false
+      return
+    }
+    brushAreas.current = []
+    lastSelected.current = ''
+    restoring.current = false
+    if (brushOn.current) chart.current?.dispatchAction({ type: 'brush', areas: [] })
+  }, [brushKey])
+
   useEffect(() => {
     chart.current?.setOption(option, { notMerge: true, lazyUpdate: false })
+    // notMerge rebuilds the brush model empty: put the mode and the drawn area back.
+    if (brushOn.current) applyBrush(true, true)
   }, [option])
+
+  useEffect(() => {
+    if (brush === undefined) return
+    if (brush !== brushOn.current) applyBrush(brush, false)
+  }, [brush])
 
   const rasterise = async (svg: string, w: number, h: number, scale: number) => {
     const img = new Image()
@@ -108,10 +163,7 @@ export const EChart = forwardRef<EChartHandle, Props>(function EChart({ option, 
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
       return canvas.toDataURL('image/png')
     },
-    setBrush: (on: boolean) => {
-      chart.current?.dispatchAction({ type: 'takeGlobalCursor', key: 'brush', brushOption: on ? { brushType: 'rect', brushMode: 'single' } : { brushType: false } })
-      if (!on) chart.current?.dispatchAction({ type: 'brush', areas: [] })
-    }
+    setBrush: (on: boolean) => applyBrush(on, false)
   }))
 
   return <div ref={host} className="chart-host" role="img" aria-label={ariaLabel} style={{ height: height ?? undefined, minWidth: minWidth || undefined }} />

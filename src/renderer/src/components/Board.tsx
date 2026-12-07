@@ -9,8 +9,10 @@ import { transformedVariable } from '@core/transforms'
 import { pcaPlot } from '@core/pca'
 import { displayValue } from '@core/values'
 import { call } from '../api'
-import { useStore, errorText } from '../store'
-import { label, qcPolicyText } from '../lib/format'
+import { useStore, errorText, registerLeaveGuard } from '../store'
+import { label, qcPolicyText, rowsText } from '../lib/format'
+import { useSubmit } from '../lib/useSubmit'
+import { confirmDialog } from './ConfirmDialog'
 import { EChart, type EChartHandle } from './EChart'
 import { correlationOption, distributionOption, heatmapOption, histogramOption, pcaOption, scatterOption } from './chartOptions'
 import { correlationFromSelection, heatmapData } from '@core/matrix'
@@ -80,6 +82,11 @@ export function BoardEditor({ boardId, onBack }: { boardId: string; onBack: () =
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'dirty'>('saved')
   const cardRefs = useRef(new Map<string, CardHandle>())
   const dirty = useRef(false)
+  // The project this board belongs to: a late save must never go to another project (or to none, after closing).
+  const projectId = useRef(useStore.getState().project?.id ?? null)
+  // The autosave currently in flight, so leaving can wait for it.
+  const inFlight = useRef<Promise<unknown> | null>(null)
+  const sameProject = () => (useStore.getState().project?.id ?? null) === projectId.current
 
   useEffect(() => {
     call<BoardRecord>('boards:get', { id: boardId }).then(setBoard).catch((e) => toast('error', errorText(e)))
@@ -87,22 +94,52 @@ export function BoardEditor({ boardId, onBack }: { boardId: string; onBack: () =
   }, [boardId, toast])
 
   // Debounced autosave of layout and name.
+  const latest = useRef<BoardRecord | null>(null)
+  latest.current = board
   useEffect(() => {
     if (!board || !dirty.current) return
     setSaveState('dirty')
     const t = setTimeout(async () => {
+      if (!sameProject()) return
       setSaveState('saving')
+      const p = call('boards:save', { id: board.id, name: board.name, layout: board.layout })
+      inFlight.current = p
       try {
-        await call('boards:save', { id: board.id, name: board.name, layout: board.layout })
-        dirty.current = false
+        await p
+        if (latest.current === board) dirty.current = false
         setSaveState('saved')
       } catch (e) {
         toast('error', errorText(e))
         setSaveState('dirty')
+      } finally {
+        if (inFlight.current === p) inFlight.current = null
       }
     }, 600)
     return () => clearTimeout(t)
   }, [board, toast])
+  // Leaving the board (Back, another page) within the autosave delay must not lose the last edit: save it now.
+  // Returns true when nothing is left unsaved.
+  const flush = useCallback(async () => {
+    if (inFlight.current) await inFlight.current.catch(() => undefined)
+    const b = latest.current
+    if (!b || !dirty.current) return true
+    if (!sameProject()) return false
+    dirty.current = false
+    try {
+      await call('boards:save', { id: b.id, name: b.name, layout: b.layout })
+      setSaveState('saved')
+      return true
+    } catch (e) {
+      dirty.current = true
+      toast('error', errorText(e))
+      return false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [toast])
+  useEffect(() => () => void flush(), [flush])
+  // Another page, another dataset version and closing the project all wait for the board to be saved first. If the
+  // save fails the user stays, with the error shown, rather than losing the edit.
+  useEffect(() => registerLeaveGuard(flush), [flush])
 
   const update = useCallback((fn: (b: BoardRecord) => BoardRecord) => {
     dirty.current = true
@@ -166,7 +203,8 @@ export function BoardEditor({ boardId, onBack }: { boardId: string; onBack: () =
     }
   }, [board])
 
-  const exportBoard = async (format: 'svg' | 'png') => {
+  const [exporting, runExport] = useSubmit()
+  const exportBoard = (format: 'svg' | 'png') => runExport(async () => {
     if (!board) return
     try {
       const svg = composeBoardSvg(board, views, cardRefs.current)
@@ -177,7 +215,7 @@ export function BoardEditor({ boardId, onBack }: { boardId: string; onBack: () =
     } catch (e) {
       toast('error', errorText(e))
     }
-  }
+  })
 
   if (!board) return <div className="paper empty"><Loader2 className="spin" /></div>
   const viewById = new Map(views.map((v) => [v.id, v]))
@@ -185,7 +223,7 @@ export function BoardEditor({ boardId, onBack }: { boardId: string; onBack: () =
   return (
     <div className="stack" style={{ gap: 10 }}>
       <div className="row wrap">
-        <button className="btn ghost sm" onClick={onBack}><ArrowLeft size={14} /> Boards</button>
+        <button className="btn ghost sm" onClick={async () => { await flush(); onBack() }}><ArrowLeft size={14} /> Boards</button>
         <input className="input" style={{ width: 280, fontWeight: 650 }} value={board.name} onChange={(e) => update((b) => ({ ...b, name: e.target.value }))} aria-label="Board name" data-testid="board-name" />
         <span className="small muted row" style={{ gap: 4, minWidth: 64 }} aria-live="polite">{saveState === 'saved' ? <><Check size={13} /> Saved</> : <><Loader2 size={13} className="spin" /> Saving…</>}</span>
         <span className="spacer" />
@@ -201,7 +239,7 @@ export function BoardEditor({ boardId, onBack }: { boardId: string; onBack: () =
         </div>
         <Popover.Root>
           <Popover.Trigger asChild>
-            <button className="btn sm" aria-label="Download board"><Download size={14} /> Download</button>
+            <button className="btn sm" aria-label="Download board" disabled={exporting}>{exporting ? <Loader2 size={14} className="spin" /> : <Download size={14} />} Download</button>
           </Popover.Trigger>
           <Popover.Portal>
             <Popover.Content className="popover" align="end" sideOffset={8} style={{ width: 230 }}>
@@ -336,7 +374,7 @@ const ViewChart = forwardRef<CardHandle, { view: ViewRecord; style: ChartStyle |
     const byKey = new Map(snap.variables.map((v) => [v.key, v]))
     const m = chart.measureKey ? byKey.get(chart.measureKey) : undefined
     const f = describeFilter(sel.ctx, view.spec.selection.filter)
-    const subtitle = `n = ${sel.participantIds.length} · ${f === 'All rows' ? 'no cohort filter' : f} · QC: ${qcPolicyText(view.spec.selection.qc.exclude)}`
+    const subtitle = `n = ${rowsText(sel.rows.length, sel.participantIds.length)} · ${f === 'All rows' ? 'no cohort filter' : f} · QC: ${qcPolicyText(view.spec.selection.qc.exclude)}`
     if (chart.type === 'distribution' && m) {
       const g = chart.groupKey ? byKey.get(chart.groupKey) ?? null : null
       const cv = chart.colorKey ? byKey.get(chart.colorKey) ?? null : null
@@ -484,38 +522,51 @@ export function BoardList({ onOpen }: { onOpen: (id: string) => void }) {
   useEffect(() => {
     void load()
   }, [load])
-  const create = async () => {
-    try {
-      const b = await call<BoardRecord>('boards:save', { id: null, name: `Comparison ${new Date().toLocaleDateString()}`, layout: { cards: [], boardStyle: null, grid: 20 } })
-      onOpen(b.id)
-    } catch (e) {
-      toast('error', errorText(e))
-    }
-  }
+  const [busy, run] = useSubmit()
+  const create = () =>
+    run(async () => {
+      try {
+        const b = await call<BoardRecord>('boards:save', { id: null, name: `Comparison ${new Date().toLocaleDateString()}`, layout: { cards: [], boardStyle: null, grid: 20 } })
+        onOpen(b.id)
+      } catch (e) {
+        toast('error', errorText(e))
+      }
+    })
+  const remove = (b: { id: string; name: string }) =>
+    run(async () => {
+      const ok = await confirmDialog({ title: `Delete board “${b.name}”?`, body: 'The saved views on it are kept.', confirmLabel: 'Delete board', danger: true })
+      if (!ok) return
+      try {
+        await call('boards:delete', { id: b.id })
+      } catch (e) {
+        toast('error', errorText(e))
+      }
+      await load()
+    })
   return (
     <div className="stack">
       <div className="row">
         <p className="muted small" style={{ margin: 0, flex: 1 }}>Boards put saved views side by side on a movable canvas. Each chart stays reproduced from its own pinned versions.</p>
-        <button className="btn primary" onClick={create} data-testid="new-board"><Plus size={15} /> New board</button>
+        <button className="btn primary" onClick={create} disabled={busy} data-testid="new-board"><Plus size={15} /> New board</button>
       </div>
       {boards && boards.length === 0 && (
         <div className="paper empty"><div className="ic"><LayoutGrid /></div><h3>No boards yet</h3><p>Create a board, then add saved views and notes.</p></div>
       )}
       <div className="grid cols-3">
         {boards?.map((b) => (
-          <div key={b.id} className="paper card" style={{ cursor: 'pointer' }} onClick={() => onOpen(b.id)}>
+          <div key={b.id} className="paper card">
             <div className="card-head">
-              <h3 style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}><LayoutGrid size={16} /> {b.name}</h3>
+              <h3 style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', margin: 0 }}>
+                <button className="link-button" onClick={() => onOpen(b.id)} aria-label={`Open board ${b.name}`}>
+                  <LayoutGrid size={16} /> {b.name}
+                </button>
+              </h3>
               <span className="spacer" />
               <button
                 className="btn ghost sm icon"
                 aria-label={`Delete ${b.name}`}
-                onClick={async (e) => {
-                  e.stopPropagation()
-                  if (!confirm(`Delete board “${b.name}”? The saved views themselves are kept.`)) return
-                  await call('boards:delete', { id: b.id })
-                  void load()
-                }}
+                disabled={busy}
+                onClick={() => void remove(b)}
               >
                 <Trash2 size={14} />
               </button>

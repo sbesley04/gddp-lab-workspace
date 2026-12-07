@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { X, MessageSquare, Ban, Undo2, MapPin } from 'lucide-react'
 import { getObservation } from '@core/selection'
 import { displayValue } from '@core/values'
 import { call } from '../api'
 import { useStore, errorText } from '../store'
 import { useSelection } from '../lib/selection'
+import { useSubmit } from '../lib/useSubmit'
 import { label, INTERP_TEXT, qcLabel } from '../lib/format'
 
 /** Source inspection for one observation: raw value, address, attribution, flags, comments, exclusion. */
@@ -16,6 +17,9 @@ export function Inspector() {
   const toast = useStore((s) => s.toast)
   const sel = useSelection()!
   const [reason, setReason] = useState('')
+  const [busy, run] = useSubmit()
+  // The reason belongs to one observation: start empty whenever another cell is inspected.
+  useEffect(() => setReason(''), [inspected.row, inspected.variable])
   const row = snapshot.rows[inspected.row]
   const v = inspected.variable !== null ? snapshot.variables[inspected.variable] : null
   if (!row) return null
@@ -25,7 +29,7 @@ export function Inspector() {
   const excluded = o?.flags.some((f) => f.category === 'curator_exclusion')
   const editable = asOf === null
 
-  const setExcluded = async (ex: boolean) => {
+  const setExcluded = (ex: boolean) => run(async () => {
     if (!v) return
     try {
       await call('curation:setExclusion', { datasetVersionId: snapshot.datasetVersionId, varKey: v.key, participantId: row.participantId, visitId: row.visitId, excluded: ex, reason: reason || null })
@@ -35,7 +39,7 @@ export function Inspector() {
     } catch (e) {
       toast('error', errorText(e))
     }
-  }
+  })
 
   return (
     <aside className="inspector glass" aria-label="Inspector">
@@ -85,11 +89,11 @@ export function Inspector() {
               <>
                 <h4>Curator decision</h4>
                 {excluded ? (
-                  <button className="btn sm" onClick={() => setExcluded(false)}><Undo2 size={13} /> Re-include observation</button>
+                  <button className="btn sm" disabled={busy} onClick={() => setExcluded(false)}><Undo2 size={13} /> Re-include observation</button>
                 ) : (
                   <div className="stack" style={{ gap: 6 }}>
                     <input className="input" placeholder="Reason for excluding (required)" value={reason} onChange={(e) => setReason(e.target.value)} />
-                    <button className="btn sm danger" disabled={!reason.trim() || o.value.k === 'missing'} onClick={() => setExcluded(true)}><Ban size={13} /> Exclude this observation</button>
+                    <button className="btn sm danger" disabled={busy || !reason.trim() || o.value.k === 'missing'} onClick={() => setExcluded(true)}><Ban size={13} /> Exclude this observation</button>
                     <span className="small muted">Recorded in the audit history; the source value is never changed.</span>
                   </div>
                 )}

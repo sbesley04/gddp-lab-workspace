@@ -6,7 +6,8 @@ import { describeFilter } from '@core/selection'
 import { call } from '../api'
 import { useStore, errorText } from '../store'
 import { useSelection, useSpec } from '../lib/selection'
-import { label, qcPolicyText, FIELD_TEXT } from '../lib/format'
+import { label, qcPolicyText, rowsText, FIELD_TEXT } from '../lib/format'
+import { useSubmit } from '../lib/useSubmit'
 import { VariableList } from '../components/Pickers'
 
 type KeyMode = 'project_pseudonym' | 'random_per_export' | 'source_id'
@@ -40,7 +41,8 @@ export function ExportPage() {
   const [context, setContext] = useState('')
   const [contextSaved, setContextSaved] = useState('')
   const [preview, setPreview] = useState<ContextExportPreview | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [busy, run] = useSubmit()
+  const [savingContext, runContext] = useSubmit()
   const [file, setFile] = useState('selected_data.csv')
   const [result, setResult] = useState<WriteResult | null>(null)
   const [pickOpen, setPickOpen] = useState(false)
@@ -50,7 +52,7 @@ export function ExportPage() {
     call<{ text: string }>('curation:getStudyContext', { datasetVersionId: snapshot.datasetVersionId, asOf }).then((r) => {
       setContext(r.text)
       setContextSaved(r.text)
-    })
+    }).catch((e) => useStore.getState().toast('error', errorText(e)))
   }, [snapshot.datasetVersionId, asOf])
 
   const selected = keys.map((k) => measures.find((m) => m.key === k)).filter((v): v is NonNullable<typeof v> => !!v)
@@ -72,30 +74,29 @@ export function ExportPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [JSON.stringify(spec), JSON.stringify(options), mv, contextSaved, canRun])
 
-  const write = async () => {
-    setBusy(true)
-    try {
-      const r = await call<WriteResult | null>('export:write', { spec, options, metadataVersion: mv })
-      if (r) {
-        setResult(r)
-        toast('success', `Package written: ${r.fileName}`)
+  const write = () =>
+    run(async () => {
+      try {
+        const r = await call<WriteResult | null>('export:write', { spec, options, metadataVersion: mv })
+        if (r) {
+          setResult(r)
+          toast('success', `Package written: ${r.fileName}`)
+        }
+      } catch (e) {
+        toast('error', errorText(e))
       }
-    } catch (e) {
-      toast('error', errorText(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-  const saveContext = async () => {
-    try {
-      await call('curation:setStudyContext', { datasetVersionId: snapshot.datasetVersionId, text: context })
-      setContextSaved(context)
-      await useStore.getState().reloadSnapshot()
-      toast('success', 'Study context saved as a revision.')
-    } catch (e) {
-      toast('error', errorText(e))
-    }
-  }
+    })
+  const saveContext = () =>
+    runContext(async () => {
+      try {
+        await call('curation:setStudyContext', { datasetVersionId: snapshot.datasetVersionId, text: context })
+        setContextSaved(context)
+        await useStore.getState().reloadSnapshot()
+        toast('success', 'Study context saved as a revision.')
+      } catch (e) {
+        toast('error', errorText(e))
+      }
+    })
   const copySummary = async () => {
     if (!preview) return
     try {
@@ -127,7 +128,7 @@ export function ExportPage() {
             <div className="paper card">
               <h3>1 · Selection</h3>
               <div className="kv small">
-                <div className="k">Rows</div><div><strong>{sel.rows.length}</strong> rows · {sel.participantIds.length} participants</div>
+                <div className="k">Rows</div><div data-testid="export-selection-count">{rowsText(sel.rows.length, sel.participantIds.length)}</div>
                 <div className="k">Cohort</div><div>{describeFilter(sel.ctx, spec.filter)}</div>
                 <div className="k">QC policy</div><div>{qcPolicyText(qc)} (all flags listed in quality_flags.csv)</div>
                 <div className="k">Versions</div><div>Dataset v{snapshot.versionNumber} · metadata rev. {mv}</div>
@@ -196,7 +197,7 @@ export function ExportPage() {
               <div className="row" style={{ marginTop: 6 }}>
                 <span className="small muted">{context !== contextSaved ? 'Unsaved changes' : 'Saved'}</span>
                 <span className="spacer" />
-                <button className="btn sm" onClick={saveContext} disabled={context === contextSaved || asOf !== null}><Save size={13} /> Save context</button>
+                <button className="btn sm" onClick={saveContext} disabled={context === contextSaved || asOf !== null || savingContext}><Save size={13} /> Save context</button>
               </div>
             </div>
           </div>
@@ -227,7 +228,7 @@ export function ExportPage() {
                     {file === 'manifest.json' ? JSON.stringify({ ...preview.manifestBase, files: '(names, sizes and SHA-256 checksums are added when the package is written)' }, null, 2) : truncate(preview.files[file])}
                   </pre>
                   <div className="row small muted" style={{ marginTop: 8 }}>
-                    <Info size={13} /> {preview.rows} rows · {preview.variables.length} variables · {preview.guardedCells} text cell(s) formula-guarded
+                    <Info size={13} /> {preview.rows === sel.rows.length ? rowsText(preview.rows, sel.participantIds.length) : `${preview.rows} rows`} · {preview.variables.length} variables · {preview.guardedCells} text cell(s) formula-guarded
                   </div>
                 </>
               )}

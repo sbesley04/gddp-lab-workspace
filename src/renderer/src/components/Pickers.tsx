@@ -1,5 +1,5 @@
 import { TRANSFORMS, TRANSFORM_LABELS, TRANSFORM_SHORT, type TransformId } from '@core/transforms'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as Popover from '@radix-ui/react-popover'
 import { ChevronDown, Search, Check, Plus, X, Filter, ShieldCheck, CalendarDays, AlertTriangle } from 'lucide-react'
 import type { FilterCondition, FilterGroup, FilterNode, QcCategory, VariableInfo } from '@core/types'
@@ -31,6 +31,11 @@ export function VariableList({ vars, value, onPick, autoFocus = true, showNone }
     return [...m.entries()]
   }, [results])
   const flat = grouped.flatMap(([, vs]) => vs)
+  const listRef = useRef<HTMLDivElement>(null)
+  // Arrow keys move the active item; keep it in view in a long list.
+  useEffect(() => {
+    listRef.current?.querySelector<HTMLElement>('[data-active="true"]')?.scrollIntoView({ block: 'nearest' })
+  }, [active, q])
   return (
     <div style={{ width: 420 }}>
       <div className="row" style={{ padding: '2px 4px 8px' }}>
@@ -57,7 +62,7 @@ export function VariableList({ vars, value, onPick, autoFocus = true, showNone }
           aria-label="Search measures"
         />
       </div>
-      <div className="list" role="listbox" style={{ maxHeight: 420, overflow: 'auto' }}>
+      <div className="list" role="listbox" style={{ maxHeight: 420, overflow: 'auto' }} ref={listRef}>
         {showNone && (
           <button className="list-item" onClick={() => onPick(null)} aria-selected={value === null}>
             <span className="t muted">{showNone}</span>
@@ -230,7 +235,8 @@ function ConditionEditor({ initial, vars, onSave, onCancel }: { initial: FilterC
       />
     )
   const effKind = categorical && kind === 'range' ? 'in' : kind
-  const valid = effKind === 'range' ? min !== '' || max !== '' : effKind === 'in' ? values.length > 0 : true
+  const range = parseRange(min, max)
+  const valid = effKind === 'range' ? !range.error && (range.min !== null || range.max !== null) : effKind === 'in' ? values.length > 0 : true
   return (
     <div style={{ width: 400 }} className="stack">
       <div className="row">
@@ -247,8 +253,11 @@ function ConditionEditor({ initial, vars, onSave, onCancel }: { initial: FilterC
         <div className="row">
           <input className="input" style={{ width: 120 }} inputMode="decimal" placeholder="min" value={min} onChange={(e) => setMin(e.target.value)} aria-label="Minimum" />
           <span className="muted">≤ value ≤</span>
-          <input className="input" style={{ width: 120 }} inputMode="decimal" placeholder="max" value={max} onChange={(e) => setMax(e.target.value)} aria-label="Maximum" />
+          <input className="input" style={{ width: 120 }} inputMode="decimal" placeholder="max" value={max} onChange={(e) => setMax(e.target.value)} aria-label="Maximum" aria-invalid={!!range.error} aria-describedby={range.error ? 'range-error' : undefined} />
         </div>
+      )}
+      {effKind === 'range' && range.error && (
+        <p id="range-error" className="small" role="alert" style={{ margin: 0, color: 'var(--danger)' }} data-testid="range-error">{range.error}</p>
       )}
       {effKind === 'in' && (
         <div className="list" style={{ maxHeight: 220, overflow: 'auto' }}>
@@ -274,14 +283,15 @@ function ConditionEditor({ initial, vars, onSave, onCancel }: { initial: FilterC
         <button className="btn ghost sm" onClick={onCancel}>Cancel</button>
         <button
           className="btn primary sm"
-          disabled={!valid || (effKind === 'range' && ((min !== '' && isNaN(Number(min))) || (max !== '' && isNaN(Number(max)))))}
+          disabled={!valid}
           onClick={() =>
+            valid &&
             onSave({
               type: 'cond',
               id: initial?.id ?? newId(),
               variableKey: v.key,
               onMissing,
-              test: effKind === 'range' ? { kind: 'range', min: min === '' ? null : Number(min), max: max === '' ? null : Number(max) } : effKind === 'in' ? { kind: 'in', values } : { kind: effKind }
+              test: effKind === 'range' ? { kind: 'range', min: range.min, max: range.max } : effKind === 'in' ? { kind: 'in', values } : { kind: effKind }
             })
           }
         >
@@ -290,6 +300,25 @@ function ConditionEditor({ initial, vars, onSave, onCancel }: { initial: FilterC
       </div>
     </div>
   )
+}
+
+/**
+ * Reads the two range bounds. Empty means "no bound"; anything else must be a finite number. Number(' ') is 0 and
+ * Number('') is 0, so whitespace is checked explicitly rather than trusted to Number().
+ */
+export function parseRange(minText: string, maxText: string): { min: number | null; max: number | null; error: string | null } {
+  const one = (t: string, name: string): { v: number | null; error: string | null } => {
+    if (t === '') return { v: null, error: null }
+    const s = t.trim()
+    if (s === '') return { v: null, error: `The ${name} is blank. Enter a number, or clear the box for no ${name}.` }
+    const n = Number(s)
+    if (!Number.isFinite(n)) return { v: null, error: `The ${name} “${s}” is not a number.` }
+    return { v: n, error: null }
+  }
+  const a = one(minText, 'minimum')
+  const b = one(maxText, 'maximum')
+  const error = a.error ?? b.error ?? (a.v !== null && b.v !== null && a.v > b.v ? `The minimum (${a.v}) is greater than the maximum (${b.v}), so no value could match.` : null)
+  return { min: a.v, max: b.v, error }
 }
 
 function replaceNode(g: FilterGroup, id: string, next: FilterNode | null): FilterGroup {
@@ -338,7 +367,7 @@ function AddCondition({ groupId, vars, labelText = 'Add filter' }: { groupId: st
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
-        <button className="btn sm" data-testid="add-filter"><Plus size={13} /> {labelText}</button>
+        <button className="btn sm" data-testid="add-filter" aria-label={labelText ? undefined : 'Add a filter to this group'} title={labelText ? undefined : 'Add a filter to this group'}><Plus size={13} />{labelText ? ` ${labelText}` : null}</button>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content className="popover" align="start" sideOffset={8}>

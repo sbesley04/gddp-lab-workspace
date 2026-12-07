@@ -1,6 +1,6 @@
 # Validation summary
 
-Written 2026-11-19 for the unreleased source on `main`. This document brings together the evidence that the app does what it says, so that a statistician, a data manager or an institutional reviewer can check it without reading the code. It is a summary of tests that exist, with instructions to re-run them. It is **not** a regulatory validation, and no approval is claimed.
+Written 2026-11-19 for the source that became 0.4.0. This document brings together the evidence that the app does what it says, so that a statistician, a data manager or an institutional reviewer can check it without reading the code. It is a summary of tests that exist, with instructions to re-run them. It is **not** a regulatory validation, and no approval is claimed.
 
 ## What "validated" means here
 
@@ -10,7 +10,7 @@ Written 2026-11-19 for the unreleased source on `main`. This document brings tog
 | One answer everywhere | Tests assert that the table, chart, summary and export contain the same rows | |
 | Records cannot be altered unnoticed | Tests edit a project with another tool in seven ways; each fails verification | Detection, not prevention; see [THREAT_MODEL.md](THREAT_MODEL.md) |
 | Nothing leaves the computer | The UI tests assert that no network request was attempted | The test machine itself was online |
-| An installed build works | `--self-test` on the packaged app, run in CI on macOS and Windows | Not re-run by hand for the unreleased work |
+| An installed build works | `--self-test` on the packaged app, run in CI on macOS and Windows | Run by hand on the 0.4.0 installers (see STATUS) |
 
 ## Re-running the evidence
 
@@ -20,8 +20,8 @@ All of this uses synthetic data only and needs no study file.
 | --- | --- | --- |
 | 1 | `npm install` | Completes |
 | 2 | `npm run typecheck` | No output |
-| 3 | `npm test` | 203 tests pass |
-| 4 | `npm run e2e` | 15 tests pass |
+| 3 | `npm test` | 287 tests pass |
+| 4 | `npm run e2e` | 19 tests pass |
 | 5 | `npm run reference:check` (needs R 4.3.2 with jsonlite 2.0.0 and car 3.1.3) | "R reproduces all three reference files." |
 | 6 | Packaged app with `--self-test <folder>` | Exit code 0 and `bari-self-test.json` with every step `ok` |
 
@@ -74,14 +74,15 @@ Not validated because not built: paired tests, repeated-measures models, covaria
 | Two imports are compared by participant, visit and header, with missing never equal to zero | `tests/versionDiff.test.ts`, `e2e/versions.spec.ts` |
 | A data dictionary never sets a unit and never replaces a curator's value | `tests/redcap.test.ts`, `e2e/redcap.spec.ts` |
 | Every control has a name and is reachable with the keyboard | `e2e/accessibility.spec.ts` |
+| `--self-test` and `--verify-project` work while the app is open | `e2e/standalone.spec.ts` |
 | No network request is attempted | `e2e/workflow.spec.ts`, `e2e/guardrails.spec.ts` |
 
 ## Known gaps in the evidence
 
-- The packaged build and `npm run test:reference` (the real-workbook check, counts only) were last run before the 2026-11-19 work.
+- `npm run test:reference` (the real-workbook check, counts only) was last run before the 2026-11-19 work. The packaged self-test passes in CI on macOS and Windows for the current source, and was run by hand on a macOS build; installers were not built.
 - The Windows install wizard has not been run by hand.
 - The largest dataset tested is synthetic: 4,800 rows by 300 columns (`tests/performance.test.ts`). Calculations are fast at that size; importing takes about 8 seconds and opening the dataset about 3. Drawing at that size is not tested, and all computation runs in the window's own thread.
-- The whole-window error boundary, and `--verify-project` on a packaged build, are untested.
+- The whole-window error boundary is untested.
 - Accessibility is checked automatically for names, keyboard reach and focus only. Colour contrast and screen-reader use are not checked.
 - The censoring threshold (15%) is provisional and has not been set with a statistician.
 - No second person has reviewed the statistical code.

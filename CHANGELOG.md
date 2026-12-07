@@ -14,12 +14,19 @@ Not in any installer yet. Build from source to use it.
 - The research-context package has two more files, `analysis_log.R` and `analysis_register.json`. In `manifest.json`, `analysisLog.signature` is now `analysisLog.fingerprint`.
 - The chart settings sidecar is now `bari-chart/2` and uses `fingerprint` where it had `signature`. In it and in the package `manifest.json`, a selection limited to listed participants records `participantList` (how many) instead of the IDs.
 - MCP results return counts below the minimum cell size as `"<5"` and withhold `min` and `max` unless the server is started with `--show-extremes`.
+- MCP disclosure control is stricter: zero is also returned as `"<5"`; some counts are returned as `"suppressed"` so a hidden count cannot be worked out by subtraction; codes, categories and group labels held by fewer than 5 participants are counted, not named. See docs/MCP.md.
 - **Backup** opens a short form (passphrase or no encryption) instead of saving at once.
 - Metadata set by a REDCap data dictionary import now shows as "Data dictionary · …" instead of "Curator · …", including in projects imported earlier, and a later dictionary can replace it. Values a curator set are still never replaced.
 - Re-importing a workbook can show new flags for grey (tinted "Text 1") font and for colour set only through rich text, which were missed before.
 
 ### Added
 
+- In-app confirmation dialog (keyboard and screen-reader friendly) instead of the system one.
+- Leaving Measurements, switching version or closing the project with unsaved metadata edits asks first.
+- Buttons that save or create something ignore a second click while the first is still running.
+- Range filters explain why a bound is not accepted (blank, not a number, minimum above maximum).
+- A "points highlighted · Clear" chip on the scatter chart as on the distribution chart.
+- With more than one visit selected, row counts are shown with the number of distinct participants.
 - Statistical guardrails: no test, confidence interval or fit when a participant contributes more than one visit, with a one-click fix; percent censored beside every summary; p-values shown without emphasis; visit and participant wording taken from the rows analysed.
 - Analysis register: every distinct analysis computed, with its p-values, recorded by the main process and never edited. Shown in History and exported.
 - Record check: the audit log, curation history and analysis register are hash-chained. **Verify** in the sidebar and `--verify-project <folder>` report any entry changed, removed or added outside the app.

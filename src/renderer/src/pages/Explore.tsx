@@ -27,6 +27,7 @@ import { AxisBoundsEditor, StyleEditor } from '../components/ChartControls'
 import { DistributionStats, PooledVisitsNotice, ScatterStats } from '../components/StatsPanel'
 import { FilterBar, MeasurePicker, QcPolicyPicker, TransformSelect, VisitPicker, VariableList } from '../components/Pickers'
 import { DataTable } from '../components/DataTable'
+import { ArrangeKeysDialog, KeyChips } from '../components/KeyListEditor'
 import * as Popover from '@radix-ui/react-popover'
 
 export function useScheme() {
@@ -579,19 +580,12 @@ function VariableSetCard({ icon, title, prefix, description, actions, children }
             </Popover.Content>
           </Popover.Portal>
         </Popover.Root>
+        <ArrangeKeysDialog vars={vars} onChange={(k) => setChart({ variableSet: k })} testId={prefix} title="Arrange variables" note="Order is display only: it sets the heatmap columns and the correlation matrix rows. PCA results do not depend on it." />
         {keys.length > 0 && <button className="btn ghost sm" onClick={() => setChart({ variableSet: [] })}>Reset</button>}
         {actions}
       </div>
-      <p className="small muted" style={{ margin: '0 0 8px' }}>{description} The variable set is shared by PCA, Correlations and Heatmap.</p>
-      <div className="row wrap" style={{ maxHeight: 96, overflow: 'auto' }}>
-        {vars.length === 0 && <span className="muted small">Choose two or more numeric variables, or add a whole area.</span>}
-        {vars.map((c) => (
-          <span key={c.key} className="badge outline">
-            {label(c)}
-            <button className="btn ghost sm icon" style={{ height: 18, width: 18 }} aria-label={`Remove ${label(c)}`} onClick={() => setChart({ variableSet: keys.filter((k) => k !== c.key) })}><X size={11} /></button>
-          </span>
-        ))}
-      </div>
+      <p className="small muted" style={{ margin: '0 0 8px' }}>{description} The variable set is shared by PCA, Correlations and Heatmap. Drag a variable to move it (or use Arrange); the order sets the heatmap columns and the matrix rows.</p>
+      <KeyChips vars={vars} onChange={(k) => setChart({ variableSet: k })} testId={`${prefix}-vars`} empty="Choose two or more numeric variables, or add a whole area." />
       {children}
     </div>
   )
@@ -821,15 +815,11 @@ function TableView() {
             </Popover.Content>
           </Popover.Portal>
         </Popover.Root>
+        <ArrangeKeysDialog vars={cols} onChange={(k) => setChart({ tableColumns: k })} testId="table-cols" title="Arrange columns" note="Order is display only: it sets the column order of this table." />
         {keys.length > 0 && <button className="btn ghost sm" onClick={() => setChart({ tableColumns: [] })}>Reset</button>}
       </div>
-      <div className="row wrap" style={{ marginBottom: 10, maxHeight: 96, overflow: 'auto' }}>
-        {cols.map((c) => (
-          <span key={c.key} className="badge outline">
-            {label(c)}
-            <button className="btn ghost sm icon" style={{ height: 18, width: 18 }} aria-label={`Remove ${label(c)}`} onClick={() => setChart({ tableColumns: keys.filter((k) => k !== c.key) })}><X size={11} /></button>
-          </span>
-        ))}
+      <div style={{ marginBottom: 10 }}>
+        <KeyChips vars={cols} onChange={(k) => setChart({ tableColumns: k })} testId="table-cols" empty="Add columns to show them here." />
       </div>
       <DataTable sel={sel} columns={cols} maxHeight={560} testId="selected-table" />
     </div>

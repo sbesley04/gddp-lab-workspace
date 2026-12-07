@@ -86,7 +86,7 @@ Projects are protected only by your computer's own login and disk encryption; th
 | Statistical guardrails: no test, interval or fit when a participant contributes more than one visit (with a one-click fix); percent censored beside every summary; p-values shown without emphasis | Working |
 | Analysis register: every distinct analysis computed, with its p-values, recorded append-only by the main process; shown in History and exported | Working |
 | Record check: the audit log, curation history and analysis register are hash-chained; **Verify** (or `--verify-project`) reports any row changed, removed or added outside the app | Working |
-| Many measures: correlation matrix (no p-values), participant × measure heatmap, and exploratory PCA with a gap suggestion for wide panels and an optional biplot (loading vectors) | Working, validated against R |
+| Many measures: correlation matrix (no p-values), participant × measure heatmap, and exploratory PCA with a gap suggestion for wide panels and an optional biplot (loading vectors); the variable set is reordered by drag, keyboard or an Arrange list | Working, validated against R; reordering by E2E |
 | Analysis log in R syntax with per-step and chain fingerprints (History panel, `analysis_log.R` in exports) | Working |
 | Chart download: SVG/PNG, journal and slide size presets, fingerprint footer, `.chart.json` and `.analysis-log.R` sidecars written by the main process | Working |
 | Saved views pinned to dataset and metadata versions and reproduced after restart; Compare whiteboard of views and notes, exportable as SVG/PNG | Working |

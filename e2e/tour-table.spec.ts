@@ -119,6 +119,31 @@ test('correlation matrix, heatmap and histogram share settings and record themse
 
   await page.getByTestId('type-heatmap').click()
   await expect(page.getByTestId('heat-result')).toBeVisible()
+
+  // The variable set can be reordered and edited in place: keyboard on a chip, drag, and the Arrange dialog
+  const chips = page.getByTestId('heat-vars-chip')
+  const names = async () => (await chips.allTextContents()).map((t) => t.trim())
+  const before = await names()
+  expect(before.length).toBeGreaterThan(2)
+  await chips.first().focus()
+  await page.keyboard.press('Alt+ArrowRight')
+  expect(await names()).toEqual([before[1], before[0], ...before.slice(2)])
+  await expect(chips.nth(1)).toBeFocused()
+  await chips.nth(2).dragTo(chips.first(), { targetPosition: { x: 2, y: 5 } })
+  expect((await names())[0]).toBe(before[2])
+  await page.getByTestId('heat-arrange').click()
+  await page.getByTestId('heat-sort-workbook').click()
+  await expect(page.getByTestId('heat-arrange-list').locator('li')).toHaveCount(before.length)
+  await page.getByTestId('heat-arrange-list').getByRole('button', { name: `Remove ${before[0]}` }).click()
+  await page.getByTestId('heat-arrange-done').click()
+  const after = await names()
+  expect([...after].sort()).toEqual(before.slice(1).sort())
+  await expect(page.getByTestId('heat-result')).toBeVisible()
+  // The edited set is shared with the correlation matrix
+  await page.getByTestId('type-correlation').click()
+  expect((await page.getByTestId('corr-vars-chip').allTextContents()).map((t) => t.trim())).toEqual(after)
+  await page.getByTestId('type-heatmap').click()
+
   await page.getByTestId('color-picker').click()
   await page.keyboard.type('Biological_Sex')
   await page.keyboard.press('Enter')

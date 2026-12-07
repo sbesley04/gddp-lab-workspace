@@ -4,7 +4,7 @@ What changed in each version, newest first. [docs/STATUS.md](docs/STATUS.md) rec
 
 ## Unreleased
 
-Nothing yet.
+- **Many measures** and **Table**: the variable set and the table columns can be reordered and edited in place. Drag a variable chip to move it, or focus it and press Alt+Left/Right (Alt+Home/End for the ends; Delete removes it). **Arrange** opens a list with move up/down/start/end and remove buttons, one-click sorts (name, area, workbook order, reverse) and removal of a whole area. Order is display only: it sets the heatmap columns and the correlation matrix rows.
 
 ## 0.4.0 (2026-12-07)
 

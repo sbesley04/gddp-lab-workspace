@@ -32,23 +32,34 @@ export class ProjectLockedError extends Error {
 
 /**
  * What to tell the researcher when a project is locked. The app removes a leftover lock by itself only when it was
- * made on this computer by a process that has ended; a lock from another computer, or one whose process number has
- * been reused since, stays until someone removes it.
+ * made on this computer by a process that has ended; a lock from another computer (for example in a copied folder),
+ * or one whose process number has been reused since, stays until someone removes it.
  */
-export function lockedMessage(e: ProjectLockedError): string {
+export function lockedMessage(e: ProjectLockedError, thisHost = hostname()): string {
+  const caution = 'Deleting it while the project is still open elsewhere can damage the project.'
+  if (e.lock.host === thisHost) {
+    return (
+      `${e.message} Close other copies of the app on this computer and try again. ` +
+      'If the app crashed or the computer restarted, the app removes the leftover lock by itself once that session has ended; a lock whose process number has since been reused stays. ' +
+      'To recover: make sure the project is not open in any copy of the app, then delete the file named ".lock" inside the project folder and open the project again. ' +
+      caution
+    )
+  }
   return (
-    `${e.message} If nobody has it open (for example the app crashed or the computer restarted), the lock was left behind. ` +
-    'The app removes a leftover lock by itself only when it was made on this computer and that session has ended; a lock made on another computer, or one whose process number has since been reused, stays. ' +
+    `${e.message} Close the app on that computer first. If nobody has it open there (for example the app crashed, or the folder was copied from another computer), the lock was left behind and stays until someone removes it. ` +
     'To recover: make sure the project is not open in any copy of the app, on any computer, then delete the file named ".lock" inside the project folder and open the project again. ' +
-    'Deleting it while the project is still open elsewhere can damage the project.'
+    'To move a project between computers, use Backup and Restore instead of copying the folder. ' +
+    caution
   )
 }
 
 /** Heuristic: folders managed by sync clients or network volumes are unsafe for a live SQLite database. */
 export function syncFolderWarning(path: string): string | null {
-  const p = resolve(path)
+  // Forward slashes, so the same patterns work for Windows paths (\\server\share becomes //server/share).
+  const forward = (s: string) => s.replace(/\\/g, '/')
+  const candidates = [forward(path), forward(resolve(path))]
   const patterns: [RegExp, string][] = [
-    [/Library\/Mobile Documents|iCloud Drive|com~apple~CloudDocs/i, 'iCloud Drive'],
+    [/Library\/Mobile Documents|iCloud ?Drive|com~apple~CloudDocs/i, 'iCloud Drive'],
     [/Dropbox/i, 'Dropbox'],
     [/OneDrive/i, 'OneDrive'],
     [/Google ?Drive|GoogleDrive|My Drive/i, 'Google Drive'],
@@ -57,7 +68,7 @@ export function syncFolderWarning(path: string): string | null {
     [/^\\\\|^\/\/|^\/net\//, 'a network share']
   ]
   for (const [re, name] of patterns)
-    if (re.test(p))
+    if (candidates.some((c) => re.test(c)))
       return `This folder looks like it is on ${name}. Keep the active project on a local disk: sync and network folders can corrupt a live database or create conflicting copies. Share work with Backup / Export packages instead.`
   return null
 }

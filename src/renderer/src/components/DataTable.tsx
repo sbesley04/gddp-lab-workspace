@@ -1,11 +1,11 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { ArrowDown, ArrowUp, Search } from 'lucide-react'
 import type { VariableInfo } from '@core/types'
 import { getObservation, type SelectionResult } from '@core/selection'
 import { displayValue } from '@core/values'
 import { useStore } from '../store'
-import { label } from '../lib/format'
+import { label, participantsIn, plural, rowsText } from '../lib/format'
 
 const WIDE_THRESHOLD = 12
 const PID_W = 140
@@ -66,6 +66,20 @@ export function DataTable({ sel, columns, rows, maxHeight = 420, testId }: Props
     return rs
   }, [baseRows, sort, columns, snapshot, q])
 
+  // The hovered row is enlarged on the chart. A row can disappear under a still pointer (filter, sort, search,
+  // unmount), so mouseleave never fires: drop the hover this table set whenever its rows change or it unmounts.
+  const ownHover = useRef(false)
+  useEffect(
+    () => () => {
+      if (ownHover.current) {
+        ownHover.current = false
+        useStore.getState().setHover(null)
+      }
+    },
+    [ordered]
+  )
+  const shownParticipants = useMemo(() => participantsIn(snapshot, ordered), [snapshot, ordered])
+
   const scroller = useRef<HTMLDivElement>(null)
   const virt = useVirtualizer({ count: ordered.length, getScrollElement: () => scroller.current, estimateSize: () => 34, overscan: 12 })
   const items = virt.getVirtualItems()
@@ -125,7 +139,7 @@ export function DataTable({ sel, columns, rows, maxHeight = 420, testId }: Props
       <div className="row">
         <Search size={14} className="muted" />
         <input className="input" style={{ width: 220, height: 30 }} placeholder="Find participant…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find participant" />
-        <span className="muted small">{ordered.length} row(s){wide ? ` · ${columns.length} columns (scroll sideways)` : ''} · missing values sort last · click a value to inspect its source, or move with the arrow keys and press Enter</span>
+        <span className="muted small" data-testid={testId ? `${testId}-count` : undefined}>{ordered.length === shownParticipants ? plural(ordered.length, 'row') : rowsText(ordered.length, shownParticipants)}{wide ? ` · ${columns.length} columns (scroll sideways)` : ''} · missing values sort last · click a value to inspect its source, or move with the arrow keys and press Enter</span>
       </div>
       <div className="table-wrap" ref={scroller} style={{ maxHeight }} data-testid={testId}>
         <table className="data" style={wide ? { tableLayout: 'fixed', width: colVirt.getTotalSize() } : undefined} aria-colcount={columns.length + 2}>
@@ -144,7 +158,7 @@ export function DataTable({ sel, columns, rows, maxHeight = 420, testId }: Props
               const r = ordered[it.index]
               const row = snapshot.rows[r]
               return (
-                <tr key={r} className={hl.has(r) || hover === r ? 'hl' : ''} onMouseEnter={() => setHover(r)} onMouseLeave={() => setHover(null)}>
+                <tr key={r} className={hl.has(r) || hover === r ? 'hl' : ''} onMouseEnter={() => { ownHover.current = true; setHover(r) }} onMouseLeave={() => { ownHover.current = false; setHover(null) }}>
                   <td className="sticky">
                     <button className="btn ghost sm" style={{ height: 22, padding: '0 6px', fontWeight: 650 }} onClick={() => openParticipant(row.participantId)} title="Open participant detail">
                       {row.participantId}

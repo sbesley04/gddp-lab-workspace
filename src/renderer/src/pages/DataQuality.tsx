@@ -4,6 +4,7 @@ import { Check, MessageSquare, RotateCcw, ThumbsDown, Lock } from 'lucide-react'
 import type { Segment } from '@importer/model'
 import { call } from '../api'
 import { useStore, errorText } from '../store'
+import { useSubmit } from '../lib/useSubmit'
 import { ReportView } from '../components/ImportWizard'
 import { INTERP_TEXT, label, shortDate } from '../lib/format'
 import { columnLetter } from '@core/hash'
@@ -233,7 +234,8 @@ function DecisionButton({ g, mode }: { g: FormatGroup; mode: 'confirm' | 'reject
   const [open, setOpen] = useState(false)
   const [reason, setReason] = useState('')
   const [asKind, setAsKind] = useState<'qc_sample' | 'qc_target' | 'qc_both'>(g.kind.startsWith('qc_') ? (g.kind as any) : 'qc_sample')
-  const submit = async () => {
+  const [busy, run] = useSubmit()
+  const submit = () => run(async () => {
     try {
       const qcLike = g.kind.startsWith('qc_') || g.kind === 'unresolved_highlight'
       await call('curation:decideFormat', { datasetVersionId: snapshot.datasetVersionId, groupKey: g.groupKey, decision: mode, asKind: mode === 'confirm' && qcLike ? asKind : undefined, reason: reason || null })
@@ -243,7 +245,7 @@ function DecisionButton({ g, mode }: { g: FormatGroup; mode: 'confirm' | 'reject
     } catch (e) {
       toast('error', errorText(e))
     }
-  }
+  })
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
@@ -268,7 +270,7 @@ function DecisionButton({ g, mode }: { g: FormatGroup; mode: 'confirm' | 'reject
             )}
             {mode === 'reject' && <p className="small muted" style={{ margin: 0 }}>The cells keep their raw formatting but are no longer treated as a QC flag.</p>}
             {mode !== 'reset' && <textarea className="input" rows={3} placeholder="Reason / evidence (required), e.g. checked against QC report" value={reason} onChange={(e) => setReason(e.target.value)} />}
-            <button className="btn primary sm" onClick={submit} disabled={mode !== 'reset' && !reason.trim()}>Record decision</button>
+            <button className="btn primary sm" onClick={() => void submit()} disabled={busy || (mode !== 'reset' && !reason.trim())}>Record decision</button>
           </div>
         </Popover.Content>
       </Popover.Portal>
@@ -377,8 +379,9 @@ function Groups() {
   )
 }
 
-function SegmentRow({ s, cur, count, disabled, onSave }: { s: Segment; cur: any; count: number; disabled: boolean; onSave: (n: string) => void }) {
+function SegmentRow({ s, cur, count, disabled, onSave }: { s: Segment; cur: any; count: number; disabled: boolean; onSave: (n: string) => Promise<void> }) {
   const [v, setV] = useState(cur?.value ?? s.name ?? '')
+  const [busy, run] = useSubmit()
   return (
     <tr>
       <td className="mono">{columnLetter(s.startCol)}–{columnLetter(s.endCol)}</td>
@@ -388,7 +391,7 @@ function SegmentRow({ s, cur, count, disabled, onSave }: { s: Segment; cur: any;
       <td>
         <div className="row">
           <input className="input" style={{ height: 30, width: 160 }} value={v} onChange={(e) => setV(e.target.value)} disabled={disabled} aria-label="Group name" />
-          <button className="btn sm" disabled={disabled || !v.trim()} onClick={() => onSave(v)}>Confirm</button>
+          <button className="btn sm" disabled={disabled || busy || !v.trim()} onClick={() => void run(() => onSave(v))}>Confirm</button>
         </div>
       </td>
     </tr>

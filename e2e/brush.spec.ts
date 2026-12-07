@@ -34,22 +34,68 @@ test('select area keeps working after the first drag', async () => {
   // Let the mode switch (and the redraw it causes) settle before dragging.
   await page.waitForTimeout(400)
   const table = page.getByTestId('paired-table').locator('tbody tr:not([aria-hidden])')
-  const highlighted = page.getByText(/\d+ highlighted/)
+  const chip = page.getByTestId('highlight-chip')
+  const chipCount = async () => Number(/(\d+) points? highlighted/.exec(await chip.innerText())![1])
+  const allPairs = await table.count()
 
-  // First drag: most of the plot.
+  // First drag: most of the plot. The chip and the paired table agree on the count.
   await drag(page, [0.14, 0.2], [0.95, 0.85])
-  await expect(highlighted).toBeVisible()
-  const first = await table.count()
+  await expect(chip).toBeVisible()
+  const first = await chipCount()
   expect(first).toBeGreaterThan(0)
+  await expect(table).toHaveCount(first)
 
-  // Second drag, after the chart has redrawn with the highlight: still selecting, and the table follows it.
+  // Second drag, after the chart has redrawn with the highlight: still selecting, and the table follows it exactly.
   await expect(selectArea).toHaveAttribute('aria-pressed', 'true')
-  await drag(page, [0.14, 0.2], [0.3, 0.85])
-  await expect.poll(async () => (await table.count()) !== first || !(await highlighted.isVisible())).toBe(true)
+  await drag(page, [0.14, 0.2], [0.55, 0.85])
+  await expect.poll(async () => ((await chip.isVisible()) ? await chipCount() : 0)).not.toBe(first)
+  if (await chip.isVisible()) {
+    const second = await chipCount()
+    expect(second).toBeLessThan(first)
+    await expect(table).toHaveCount(second)
+  } else await expect(table).toHaveCount(allPairs)
+
+  // Clear in the chip drops the highlight; the table shows every pair again.
+  await drag(page, [0.14, 0.2], [0.95, 0.85])
+  await expect(chip).toBeVisible()
+  await page.getByTestId('highlight-clear').click()
+  await expect(chip).toHaveCount(0)
+  await expect(table).toHaveCount(allPairs)
+
+  // A drawn area belongs to its axes: changing the compare measure drops it and its highlight, and the redraw does not
+  // re-apply the old rectangle to the new axes.
+  await drag(page, [0.14, 0.2], [0.95, 0.85])
+  await expect(chip).toBeVisible()
+  await page.getByTestId('compare-picker').click()
+  await page.getByLabel('Search measures').fill('BDI')
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('compare-picker')).toContainText('BDI')
+  await expect(chip).toHaveCount(0)
+  await page.waitForTimeout(600)
+  await expect(chip).toHaveCount(0)
+  // Hovering a table row redraws the chart (the row is enlarged); a stale area would be restored and re-select points.
+  await table.first().hover()
+  await page.waitForTimeout(500)
+  await expect(chip).toHaveCount(0)
+  await page.mouse.move(0, 0)
+
+  // The same after a cohort filter changes the selection.
+  await drag(page, [0.14, 0.2], [0.95, 0.85])
+  await expect(chip).toBeVisible()
+  await page.getByTestId('add-filter').click()
+  await page.getByLabel('Search measures').fill('PHQ')
+  await page.keyboard.press('Enter')
+  await page.getByLabel('Minimum').fill('0')
+  await page.getByRole('button', { name: 'Apply' }).click()
+  await expect(chip).toHaveCount(0)
+  await page.waitForTimeout(600)
+  await expect(chip).toHaveCount(0)
 
   // Turning the mode off clears the highlight.
+  await drag(page, [0.14, 0.2], [0.95, 0.85])
+  await expect(chip).toBeVisible()
   await selectArea.click()
   await expect(selectArea).toHaveAttribute('aria-pressed', 'false')
-  await expect(highlighted).toHaveCount(0)
+  await expect(chip).toHaveCount(0)
   await app.close()
 })

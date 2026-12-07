@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react'
 import * as Popover from '@radix-ui/react-popover'
 import { BarChart3, BookmarkCheck, ClipboardList, Home, Search, HelpCircle, LogOut, PackageOpen, ShieldCheck, Upload, Archive, UserRound, ChevronsUpDown, Check, FileCheck2, AlertTriangle } from 'lucide-react'
 import { call } from '../api'
-import { useStore, errorText, type Page } from '../store'
+import { useStore, errorText, canLeave, type Page } from '../store'
+import { useSubmit } from '../lib/useSubmit'
 import { shortDate } from '../lib/format'
 
 export const MOD = typeof window !== 'undefined' && window.bari?.platform === 'darwin' ? '⌘' : 'Ctrl '
@@ -28,14 +29,17 @@ export function Sidebar() {
     return new Set(snapshot.flags.filter((f) => f.status === 'needs_review').map((f) => f.formatKey + f.kind)).size
   }, [snapshot])
 
-  const closeProject = async () => {
-    try {
-      await call('project:close')
-      await useStore.getState().setProject(null)
-    } catch (e) {
-      useStore.getState().toast('error', errorText(e))
-    }
-  }
+  const [closing, runClose] = useSubmit()
+  const closeProject = () =>
+    runClose(async () => {
+      if (!(await canLeave())) return
+      try {
+        await call('project:close')
+        await useStore.getState().setProject(null)
+      } catch (e) {
+        useStore.getState().toast('error', errorText(e))
+      }
+    })
 
   return (
     <aside className="sidebar glass drag" aria-label="Navigation">
@@ -71,7 +75,7 @@ export function Sidebar() {
             <BackupButton />
             <VerifyRecords />
             <span className="spacer" />
-            <button className="btn ghost sm icon" onClick={closeProject} title="Close project" aria-label="Close project" data-testid="close-project">
+            <button className="btn ghost sm icon" onClick={closeProject} disabled={closing} title="Close project" aria-label="Close project" data-testid="close-project">
               <LogOut size={14} />
             </button>
           </div>
@@ -113,6 +117,8 @@ function VersionSwitcher() {
                 aria-selected={v.id === versionId}
                 onClick={async () => {
                   setOpen(false)
+                  if (v.id === versionId && useStore.getState().asOf === null) return
+                  if (!(await canLeave())) return
                   useStore.setState({ viewContext: null })
                   await useStore.getState().loadVersion(v.id, null)
                 }}
@@ -137,22 +143,20 @@ function BackupButton() {
   const [open, setOpen] = useState(false)
   const [pass, setPass] = useState('')
   const [again, setAgain] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [busy, run] = useSubmit()
   const problem = pass.length < 8 ? 'Use at least 8 characters.' : pass !== again ? 'The two entries do not match.' : null
-  const save = async (passphrase: string | null) => {
-    setBusy(true)
-    try {
-      const r = await call<{ fileName: string; files: number; encrypted: boolean } | null>('backup:create', { passphrase })
-      if (r) {
-        toast('success', `Backup saved: ${r.fileName} (${r.files} files, checksummed${r.encrypted ? ', encrypted' : ', not encrypted'}).`)
-        setOpen(false)
+  const save = (passphrase: string | null) =>
+    run(async () => {
+      try {
+        const r = await call<{ fileName: string; files: number; encrypted: boolean } | null>('backup:create', { passphrase })
+        if (r) {
+          toast('success', `Backup saved: ${r.fileName} (${r.files} files, checksummed${r.encrypted ? ', encrypted' : ', not encrypted'}).`)
+          setOpen(false)
+        }
+      } catch (e) {
+        toast('error', errorText(e))
       }
-    } catch (e) {
-      toast('error', errorText(e))
-    } finally {
-      setBusy(false)
-    }
-  }
+    })
   return (
     <Popover.Root open={open} onOpenChange={(o) => { setOpen(o); setPass(''); setAgain('') }}>
       <Popover.Trigger asChild>
@@ -251,6 +255,7 @@ function AuthorLabel() {
   const authorLabel = useStore((s) => s.authorLabel)
   const [draft, setDraft] = useState(authorLabel)
   const [open, setOpen] = useState(false)
+  const [busy, run] = useSubmit()
   return (
     <Popover.Root open={open} onOpenChange={(o) => { setOpen(o); setDraft(useStore.getState().authorLabel) }}>
       <Popover.Trigger asChild>
@@ -263,15 +268,17 @@ function AuthorLabel() {
           <form
             className="stack"
             style={{ gap: 10 }}
-            onSubmit={async (e) => {
+            onSubmit={(e) => {
               e.preventDefault()
-              try {
-                const r = await call<{ authorLabel: string }>('settings:setAuthor', { authorLabel: draft })
-                useStore.getState().setAuthorLabel(r.authorLabel)
-                setOpen(false)
-              } catch (err) {
-                useStore.getState().toast('error', errorText(err))
-              }
+              void run(async () => {
+                try {
+                  const r = await call<{ authorLabel: string }>('settings:setAuthor', { authorLabel: draft })
+                  useStore.getState().setAuthorLabel(r.authorLabel)
+                  setOpen(false)
+                } catch (err) {
+                  useStore.getState().toast('error', errorText(err))
+                }
+              })
             }}
           >
             <label className="field">
@@ -281,7 +288,7 @@ function AuthorLabel() {
             <p className="small muted" style={{ margin: 0 }}>
               Recorded with curation edits, saved views and exports on this computer. It is a local label, not an authenticated identity.
             </p>
-            <button className="btn primary sm" type="submit">Save</button>
+            <button className="btn primary sm" type="submit" disabled={busy}>Save</button>
           </form>
         </Popover.Content>
       </Popover.Portal>

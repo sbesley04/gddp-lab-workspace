@@ -108,6 +108,36 @@ function pickDefaults(s: DatasetSnapshot): Partial<ChartConfig> {
 
 let toastSeq = 0
 
+/**
+ * "Can leave?" checks. A page with work that would be lost (e.g. unsaved metadata edits) registers one; navigation
+ * that would unmount or reload that work (another page, another dataset version, closing the project, the import
+ * wizard's commit) awaits canLeave() first. A guard returns false to stay. Saving and reloading after a curation edit
+ * is not navigation and is not guarded.
+ */
+type LeaveGuard = () => boolean | Promise<boolean>
+const leaveGuards = new Set<LeaveGuard>()
+let pendingLeave: Promise<boolean> | null = null
+
+export function registerLeaveGuard(fn: LeaveGuard): () => void {
+  leaveGuards.add(fn)
+  return () => void leaveGuards.delete(fn)
+}
+
+/** Resolves false if any registered guard declines. Concurrent requests share one answer (one dialog). */
+export function canLeave(): Promise<boolean> {
+  if (leaveGuards.size === 0) return Promise.resolve(true)
+  if (pendingLeave) return pendingLeave
+  pendingLeave = (async () => {
+    try {
+      for (const g of [...leaveGuards]) if (!(await g())) return false
+      return true
+    } finally {
+      pendingLeave = null
+    }
+  })()
+  return pendingLeave
+}
+
 export const useStore = create<State>((set, get) => ({
   project: null,
   page: 'overview',
@@ -131,7 +161,12 @@ export const useStore = create<State>((set, get) => ({
   toasts: [],
   authorLabel: '',
 
-  setPage: (page) => set({ page }),
+  setPage: (page) => {
+    if (page === get().page) return
+    // Without guards the switch stays synchronous; with one, it waits for the user's answer.
+    if (leaveGuards.size === 0) set({ page })
+    else void canLeave().then((ok) => ok && set({ page }))
+  },
   setProject: async (project) => {
     set({ project, snapshot: null, versionId: null, asOf: null, viewContext: null, filter: emptyFilter(), qcExclude: [...DEFAULT_QC_POLICY.exclude], visitIds: 'all', chart: defaultChart(), highlight: [], hover: null, inspected: null })
     if (project?.versions[0]) await get().loadVersion(project.versions[0].id)

@@ -31,6 +31,22 @@ export function plural(n: number, one: string, many = `${one}s`) {
   return `${n.toLocaleString()} ${n === 1 ? one : many}`
 }
 
+/**
+ * A row count, with the number of distinct participants when it differs (visits pooled, so one participant has
+ * several rows): "24 rows · 18 participants". With one row per participant it is just "18 rows".
+ */
+export function rowsText(rows: number, participants: number, noun: [string, string] = ['row', 'rows']) {
+  const r = plural(rows, noun[0], noun[1])
+  return rows === participants ? r : `${r} · ${plural(participants, 'participant')}`
+}
+
+/** Distinct participants among the given snapshot rows. */
+export function participantsIn(snapshot: { rows: { participantId: string }[] }, rows: readonly number[]) {
+  const s = new Set<string>()
+  for (const r of rows) s.add(snapshot.rows[r].participantId)
+  return s.size
+}
+
 export function shortDate(iso: string) {
   try {
     return new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })

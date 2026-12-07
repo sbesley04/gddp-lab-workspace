@@ -26,10 +26,15 @@ interface Props {
   minWidth?: number
   /** Keep "select area" mode on across option updates (the chart is rebuilt with notMerge, which resets the brush). */
   brush?: boolean
+  /**
+   * Identifies what the drawn area refers to (measures, scales, transforms, selection). The area is stored in data
+   * units, so when this changes it no longer means anything: it is dropped instead of being re-applied to new axes.
+   */
+  brushKey?: string
 }
 
 /** ECharts with the SVG renderer: crisp, inspectable output and lossless SVG export. */
-export const EChart = forwardRef<EChartHandle, Props>(function EChart({ option, onPointClick, onBrush, ariaLabel, height, minWidth, brush }, ref) {
+export const EChart = forwardRef<EChartHandle, Props>(function EChart({ option, onPointClick, onBrush, ariaLabel, height, minWidth, brush, brushKey }, ref) {
   const host = useRef<HTMLDivElement>(null)
   const chart = useRef<echarts.ECharts | null>(null)
   const handlers = useRef({ onPointClick, onBrush })
@@ -81,6 +86,19 @@ export const EChart = forwardRef<EChartHandle, Props>(function EChart({ option, 
       c.dispose()
     }
   }, [])
+
+  // Declared before the option effect so that, when both change together, the old area is gone before restoring.
+  const firstKey = useRef(true)
+  useEffect(() => {
+    if (firstKey.current) {
+      firstKey.current = false
+      return
+    }
+    brushAreas.current = []
+    lastSelected.current = ''
+    restoring.current = false
+    if (brushOn.current) chart.current?.dispatchAction({ type: 'brush', areas: [] })
+  }, [brushKey])
 
   useEffect(() => {
     chart.current?.setOption(option, { notMerge: true, lazyUpdate: false })

@@ -18,6 +18,7 @@ import { CommandPalette } from './components/CommandPalette'
 import { ViewBanner } from './components/ViewBanner'
 import { Tour, tourSeen } from './components/Tour'
 import { ErrorBoundary } from './components/ErrorBoundary'
+import { ConfirmHost } from './components/ConfirmDialog'
 import { Loader2 } from 'lucide-react'
 
 export function App() {
@@ -72,6 +73,7 @@ export function App() {
         <div className="ambient" />
         <Welcome />
         <Toasts />
+        <ConfirmHost />
       </>
     )
 
@@ -103,6 +105,7 @@ export function App() {
       <CommandPalette />
       <Tour />
       <Toasts />
+      <ConfirmHost />
     </>
   )
 }

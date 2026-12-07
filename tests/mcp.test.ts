@@ -16,7 +16,7 @@ import { describe as describeStats, welchT } from '@core/analysis'
 import { emptyFilter } from '@core/types'
 import { createServer } from '../src/mcp/server'
 import { Workspace } from '../src/mcp/workspace'
-import { cohortCounts, correlate, correlationMatrix, describeVariable, principalComponents, qcOverview, savedViews, searchVariables, studyOverview, summarize } from '../src/mcp/tools'
+import { changeBetweenVisits, cohortCounts, correlate, correlationMatrix, describeVariable, principalComponents, qcOverview, savedViews, searchVariables, studyOverview, summarize } from '../src/mcp/tools'
 
 let root: string
 let writer: Project
@@ -131,9 +131,10 @@ describe('MCP server', () => {
     const xs = observationsFor(sel, il6.index).filter(isUsable).flatMap((o) => (o.value.k === 'number' ? [o.value.v] : []))
     const expected = describeStats(xs)
     const { json } = await call('summarize', { variable: 'IL6', qcExclude: ['sample_warning'] })
-    expect(json.groups[0].summary.n).toBe(expected.n)
+    // n is shown unless it had to be hidden to protect the small QC-excluded count beside it.
+    expect([expected.n, 'suppressed']).toContain(json.groups[0].summary.n)
     expect(json.groups[0].summary.mean).toBeCloseTo(expected.mean!, 3)
-    expect(json.groups[0].notAnalysed.qcExcluded).toBe('<5')
+    expect(['<5', 'suppressed']).toContain(json.groups[0].notAnalysed.qcExcluded)
   })
 
   it('compares groups with the validated Welch test', async () => {
@@ -213,7 +214,12 @@ describe('MCP server', () => {
     expect(cc.byVisit.map((b: { participants: unknown }) => b.participants)).toEqual(['suppressed', 'suppressed'])
     const female = ch.json.groups.find((g: { group: string }) => g.group === 'Female')
     expect(female.participants).toBe(6)
-    expect(female.change.meanChange).toBeCloseTo(2.1, 1)
+    // Six pairs are fewer than the minimum summary n (10), so the change is not summarised; with that minimum
+    // lowered, the statistics are as computed by the core.
+    expect(female.change).toMatch(/^suppressed \(fewer than 10 participants/)
+    const low = new Workspace(ws.project, { ...ws.policy, minSummaryN: 1 })
+    const lowFemale = changeBetweenVisits(low, { variable: 'Marker', from: 'Baseline', to: 'Month 6', groupBy: 'Sex' }).groups.find((g) => g.group === 'Female') as { change: { meanChange: number } }
+    expect(lowFemale.change.meanChange).toBeCloseTo(2.1, 1)
     const pooled = await call('summarize', { variable: 'Marker', groupBy: 'Sex' })
     expect(pooled.json.warnings.join(' ')).toMatch(/groupFrom/)
     expect(pooled.json.warnings.join(' ')).toMatch(/contribute more than one visit/)
@@ -237,7 +243,8 @@ describe('MCP server', () => {
     const COUNT_KEYS = new Set(['participants', 'observations', 'rows', 'missing', 'censored', 'text', 'qcExcluded', 'included', 'numeric', 'flaggedIncluded', 'missingX', 'missingY', 'missingBoth', 'censoredOrText', 'complete', 'flagged', 'droppedRows', 'completeRows', 'increased', 'decreased', 'unchanged', 'participantsWithOnlyFrom', 'participantsWithOnlyTo', 'participantsNotUsable', 'participantsNoTransform', 'analysed', 'noTransform', 'influentialPoints', 'cellComments', 'flagsNeedingCuratorReview', 'count'])
     const COUNT_RECORDS = new Set(['excludedRowsByReason', 'censoredValues', 'textCodes', 'qcFlagsInSelection', 'flagStatus', 'qcFlaggedObservations', 'visitsPerParticipant', 'notAnalysed', 'counts', 'pairs'])
     const bad: string[] = []
-    const ok = (v: unknown) => typeof v !== 'number' || v >= 5 // zero is suppressed too
+    // Zero is suppressed too, except a structural zero (none anywhere in the dataset version), which is public.
+    const ok = (v: unknown) => typeof v !== 'number' || v >= 5 || v === 0
     const walk = (node: unknown, path: string, tool: string) => {
       if (Array.isArray(node)) return node.forEach((x, i) => walk(x, `${path}[${i}]`, tool))
       if (!node || typeof node !== 'object') return
@@ -262,7 +269,7 @@ describe('MCP server', () => {
     // Warnings quote no count, and whether one is given is decided on the dataset version, not the selection, so its
     // presence says nothing about 0 versus a few.
     const tnf = summarize(ws, { datasetVersion: 1, variable: 'TNF' })
-    expect(tnf.groups[0].notAnalysed.censored).toBe('<5')
+    expect(['<5', 'suppressed']).toContain(tnf.groups[0].notAnalysed.censored)
     expect(tnf.warnings.join(' ')).toMatch(/has censored values in this dataset version/)
     expect(tnf.warnings.join(' ')).not.toMatch(/\b1\b censored/)
     // The same functions with a cell size of 1 return the plain numbers, so the check above is not vacuous.
@@ -364,11 +371,14 @@ describe('MCP privacy guards', () => {
 
   it('passes every per-column count in search_variables through the minimum cell size', () => {
     const valuesOf = (wk: Workspace, key: string, datasetVersion?: number) => (searchVariables(wk, { query: key, datasetVersion }).variables.find((v) => v.header === key) as { values: Record<string, number | string> }).values
-    // CXCL10 in the demo workbook has a single text code (QNS): 1 is suppressed.
-    expect(valuesOf(ws, 'CXCL10', 1).text).toBe('<5')
+    // CXCL10 in the demo workbook has a single text code (QNS): 1 is suppressed (with another count hidden beside it,
+    // since the kinds of value CXCL10 never has are structural zeros, shown as 0).
+    expect(typeof valuesOf(ws, 'CXCL10', 1).text).toBe('string')
     // C has six numeric values; with a cell size of 7 that count is suppressed too, and so is zero.
     const strict = new Workspace(w.project, { mode: 'aggregate', minCellSize: 7, showExtremes: false })
-    expect(valuesOf(strict, 'C')).toMatchObject({ number: '<7', missing: 15, censored: '<7' })
+    // C has no censored or text values anywhere: those are structural zeros, shown as 0. Beside them the six would
+    // equal the rows minus the missing, so the missing count is hidden with it.
+    expect(valuesOf(strict, 'C')).toMatchObject({ number: 'suppressed', missing: 'suppressed', censored: 0, text: 0 })
     const open = new Workspace(w.project, { mode: 'aggregate', minCellSize: 1, showExtremes: false })
     expect(valuesOf(open, 'C').number).toBe(6)
   })
@@ -380,9 +390,10 @@ describe('MCP privacy guards', () => {
     expect(m.r[0][1]).not.toBeNull()
     expect(m.strongestPairs.every((s) => s.a !== 'C' && s.b !== 'C')).toBe(true)
     expect(m.warnings.join(' ')).toMatch(/distinct participants/)
-    const open = new Workspace(w.project, { mode: 'aggregate', minCellSize: 1, showExtremes: false })
+    const open = new Workspace(w.project, { mode: 'aggregate', minCellSize: 1, showExtremes: false, minSummaryN: 1 })
     expect(correlationMatrix(open, { variables: ['A', 'B', 'C'] }).r[0][2]).not.toBeNull()
-    expect(m.strongestPairs[0].n).toBe(21)
+    // Two visits are pooled, so the pair counts are rows that could come from a few people: none is returned.
+    expect(m.strongestPairs[0].n).toBe('suppressed')
     const p2 = principalComponents(w, { variables: ['A', 'B'], groupBy: 'G', components: 1 })
     const groups = (p2 as { groupMeanScores?: unknown }).groupMeanScores as { group: string; n: number | string; meanScores: unknown }[]
     // "Rare" is held by two participants, so its label is not named: it is the merged group of rare labels.

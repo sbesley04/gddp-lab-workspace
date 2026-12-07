@@ -145,7 +145,8 @@ export function partSum(values: number[], shown: Cell[], include: boolean[], tot
 export function feasibleRanges(shown: Cell[], total: number, k: number, fixed: boolean[] = []): Map<number, [number, number]> {
   const hiddenIx = shown.flatMap((c, i) => (isExact(c) ? [] : [i]))
   const exactSum = shown.reduce<number>((a, c) => a + (isExact(c) ? c : 0), 0)
-  const exacts = shown.filter((c, i): c is number => isExact(c) && !fixed[i])
+  // A 0 shown is a structural zero (fixed): it bounds nothing.
+  const exacts = shown.filter((c, i): c is number => isExact(c) && !fixed[i] && c !== 0)
   const S = total - exactSum
   // Hidden parts are smaller than every non-fixed part shown (ties are hidden together).
   const U = Math.min(exacts.length ? Math.min(...exacts) - 1 : Infinity, S)
@@ -218,4 +219,43 @@ export function ruleAwareValues(values: number[], k: number, opts: PartitionOpti
   }
   if (hidden.length) rec(0, S)
   return out
+}
+
+/**
+ * Whether some small combination of counts shown in one result gives a count from 1 to k − 1: a difference a − b,
+ * a + b − c (a union from two sets and their overlap) or a − b − c (what is left of a total after two parts), with
+ * a, b and c different numbers of the list. Used to decide whether a set of overlapping counts (pairwise n of a
+ * correlation matrix, rows missing per variable) can be shown at all, and by the tests to attack a result.
+ * O(m² log m), so it can run on a few thousand counts.
+ */
+export function smallCombination(values: number[], k: number): { found: boolean; example?: string } {
+  if (k <= 1) return { found: false }
+  const xs = values.map((v, i) => ({ v, i })).sort((a, b) => a.v - b.v)
+  const sorted = xs.map((x) => x.v)
+  // Indices into xs of values within [lo, hi].
+  const within = (lo: number, hi: number) => {
+    let a = 0
+    let b = sorted.length
+    while (a < b) {
+      const m = (a + b) >> 1
+      if (sorted[m] < lo) a = m + 1
+      else b = m
+    }
+    const out: number[] = []
+    for (let j = a; j < sorted.length && sorted[j] <= hi; j++) out.push(j)
+    return out
+  }
+  const m = xs.length
+  for (let p = 0; p < m; p++) {
+    // a − b in 1..k−1, with b = xs[p].
+    for (const q of within(sorted[p] + 1, sorted[p] + k - 1)) if (q !== p) return { found: true, example: `${sorted[q]} − ${sorted[p]}` }
+    for (let q = p + 1; q < m; q++) {
+      const sum = sorted[p] + sorted[q]
+      // a + b − c in 1..k−1: c in [sum − k + 1, sum − 1].
+      for (const c of within(sum - k + 1, sum - 1)) if (c !== p && c !== q) return { found: true, example: `${sorted[p]} + ${sorted[q]} − ${sorted[c]}` }
+      // a − b − c in 1..k−1: a in [sum + 1, sum + k − 1].
+      for (const a of within(sum + 1, sum + k - 1)) if (a !== p && a !== q) return { found: true, example: `${sorted[a]} − ${sorted[p]} − ${sorted[q]}` }
+    }
+  }
+  return { found: false }
 }

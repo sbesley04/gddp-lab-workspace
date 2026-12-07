@@ -20,7 +20,6 @@ import {
   welchAnova,
   welchT,
   type Correlation,
-  type Descriptive,
   type Interval
 } from '@core/analysis'
 import { correlationFromSelection, numericGrid } from '@core/matrix'
@@ -30,8 +29,8 @@ import { buildTransform, TRANSFORM_FN, transformParams, type TransformId } from 
 import { getStudyContext } from '../main/curation'
 import { segmentsOf } from '../main/snapshot'
 import { getView, listViews } from '../main/views'
-import { ToolError, type Workspace } from './workspace'
-import { isExact, partSum, primary, protectList, protectNested, protectRecord, SUPPRESSED, type Cell } from './disclosure'
+import { minSummaryN, ToolError, type Workspace } from './workspace'
+import { isExact, partSum, primary, protectList, protectNested, protectRecord, smallCombination, SUPPRESSED, type Cell } from './disclosure'
 
 // ------------------------------------------------------------------ inputs
 
@@ -363,19 +362,75 @@ function noteTransform(ws: Workspace, id: TransformId | undefined, basis: number
 
 const transformName = (id: TransformId | undefined) => (id && id !== 'none' ? TRANSFORM_FN[id as Exclude<TransformId, 'none'>] : '')
 
-function descriptive(ws: Workspace, d: Descriptive, quasiIdentifier: boolean) {
+const MIN_N = (ws: Workspace) => minSummaryN(ws.policy)
+
+/** Whether individual values (the extremes) are withheld for a variable. */
+const extremesWithheld = (ws: Workspace, quasiIdentifier: boolean) => quasiIdentifier || !ws.policy.showExtremes
+
+/**
+ * The parts of a distribution summary that are safe to return, as one gate used by every tool.
+ * - Below the minimum summary n (default max(10, 2k)), only n: with 5 values, the quartiles are three of them and the
+ *   mean and SD give the other two; with 6, the median interval and skewness give them all.
+ * - All values equal (SD 0): the summary would be every value. It says so, and the value itself is withheld unless
+ *   extremes may be returned for the variable.
+ * - At least half the values equal (Q1 = Q3): the median and quartiles are withheld (they are those values).
+ * - A distribution-free median interval runs between two order statistics; when an end is one of the two lowest or
+ *   highest values, the interval is withheld.
+ */
+function summaryParts(ws: Workspace, xs: number[], quasiIdentifier: boolean) {
+  const d = describe(xs)
+  const minN = MIN_N(ws)
+  const hideExtremes = extremesWithheld(ws, quasiIdentifier)
+  if (d.n < minN) return { d, withheld: `withheld: fewer than ${minN} values, from which individual values could be worked out` } as const
+  if (d.sd === 0) return { d, withheld: hideExtremes ? 'all values are equal; the value is withheld, because it is every individual value' : `all values are equal (${sig(d.mean)})` } as const
+  const x = [...xs].sort((p, q) => p - q)
+  const quantilesOk = d.q1 !== d.q3
+  // An order-statistic interval whose end is one of the two lowest or highest values gives that value: withheld, with
+  // or without --show-extremes.
+  const medianCiOk = !!d.medianCi && quantilesOk && d.medianCi.lower > x[1] && d.medianCi.upper < x[x.length - 2]
+  return { d, withheld: null, quantilesOk, medianCiOk } as const
+}
+
+const QUANTILES_WITHHELD = 'withheld (at least half the values are equal)'
+const MEDIAN_CI_WITHHELD = 'withheld (an end of the interval is one of the two lowest or highest values, or the quartiles are withheld)'
+
+/**
+ * A distribution summary. With `nShown` false (its count is hidden to protect another count), n and everything that
+ * would give it back (the intervals, skewness and the Shapiro–Wilk p) are withheld.
+ */
+function descriptive(ws: Workspace, xs: number[], quasiIdentifier: boolean, nShown = true) {
+  const s = summaryParts(ws, xs, quasiIdentifier)
+  const d = s.d
+  const N_DEPENDENT = 'withheld (it would give n, which is hidden to protect a small count)'
+  if (s.withheld !== null) return { n: nShown ? d.n : SUPPRESSED, summary: s.withheld }
+  if (!nShown)
+    return {
+      n: SUPPRESSED,
+      mean: sig(d.mean),
+      sd: sig(d.sd),
+      meanCi95: N_DEPENDENT,
+      median: s.quantilesOk ? sig(d.median) : QUANTILES_WITHHELD,
+      medianCi95: N_DEPENDENT,
+      q1: s.quantilesOk ? sig(d.q1) : QUANTILES_WITHHELD,
+      q3: s.quantilesOk ? sig(d.q3) : QUANTILES_WITHHELD,
+      min: quasiIdentifier ? 'withheld (quasi-identifier)' : ws.policy.showExtremes ? sig(d.min) : EXTREMES_WITHHELD,
+      max: quasiIdentifier ? 'withheld (quasi-identifier)' : ws.policy.showExtremes ? sig(d.max) : EXTREMES_WITHHELD,
+      geometricMean: sig(d.geoMean),
+      skewness: N_DEPENDENT,
+      shapiroWilkP: N_DEPENDENT
+    }
   const extreme = (x: number | null) => (quasiIdentifier ? 'withheld (quasi-identifier)' : ws.policy.showExtremes ? sig(x) : EXTREMES_WITHHELD)
   return {
     n: d.n,
     mean: sig(d.mean),
     sd: sig(d.sd),
     meanCi95: ci(d.meanCi),
-    median: sig(d.median),
-    medianCi95: ci(d.medianCi),
-    q1: sig(d.q1),
-    q3: sig(d.q3),
+    median: s.quantilesOk ? sig(d.median) : QUANTILES_WITHHELD,
+    medianCi95: s.medianCiOk ? ci(d.medianCi) : MEDIAN_CI_WITHHELD,
+    q1: s.quantilesOk ? sig(d.q1) : QUANTILES_WITHHELD,
+    q3: s.quantilesOk ? sig(d.q3) : QUANTILES_WITHHELD,
     // Extremes are individual values: withheld unless the server was started with --show-extremes, and always
-    // withheld for quasi-identifiers (age, BMI...). The median and quartiles can also coincide with one person's value.
+    // withheld for quasi-identifiers (age, BMI...).
     min: extreme(d.min),
     max: extreme(d.max),
     geometricMean: sig(d.geoMean),
@@ -501,6 +556,28 @@ function rowsByKind(sel: SelectionResult, variable: number, rows: number[], f: (
   return { xs, rows: out }
 }
 
+type ValueKind = 'missing' | 'qcExcluded' | 'censored' | 'text' | 'noTransform'
+
+/**
+ * The kinds of value a variable has anywhere in the dataset version, under the selection's QC policy. A kind it never
+ * has is a structural zero: the same for every selection, and public, so it is shown as 0 and treated as known
+ * rather than hidden. "No transform" is structural only for transforms that need no estimate (log, square root).
+ */
+function kindsAnywhere(r: Resolved, varIndex: number, transform?: TransformId): Set<ValueKind> {
+  const out = new Set<ValueKind>()
+  const f = transform === 'log2' || transform === 'log10' || transform === 'sqrt' ? buildTransform(transform, []) : null
+  if (transform && transform !== 'none' && !f) out.add('noTransform')
+  for (const row of r.snap.rows) {
+    const o = getObservation(r.sel.ctx, row.index, varIndex)
+    if (o.value.k === 'missing') out.add('missing')
+    else if (o.qcExcludedBy.length) out.add('qcExcluded')
+    else if (o.value.k === 'censored') out.add('censored')
+    else if (o.value.k === 'text') out.add('text')
+    else if (f && f(o.value.v) === null) out.add('noTransform')
+  }
+  return out
+}
+
 /**
  * With several visits, a count of rows can come from fewer participants than rows. The mask passed to protectNested
  * or protectList as `asZero` (see disclosure.ts): undefined with one visit (rows are participants), and otherwise true
@@ -533,6 +610,14 @@ function noTransformNote(id: TransformId | undefined, what: string, warnings: st
 
 // ------------------------------------------------------------------ tools
 
+/** Flags counted by a key (category or status), with the distinct participants behind each count. */
+function flagTable<F extends { row: number }>(snap: DatasetSnapshot, flags: F[], keys: readonly string[], keyOf: (f: F) => string): { n: number; people: number }[] {
+  return keys.map((key) => {
+    const mine = flags.filter((f) => keyOf(f) === key)
+    return { n: mine.length, people: participantsOfRows(snap, mine.map((f) => f.row)) }
+  })
+}
+
 export function studyOverview(ws: Workspace) {
   const versions = ws.versions()
   if (versions.length === 0) return { project: freeText(ws, ws.project.info.name), datasetVersions: [], note: 'No dataset has been imported yet.' }
@@ -547,11 +632,13 @@ export function studyOverview(ws: Workspace) {
     e.count++
     areas.set(a, e)
   }
-  // Every category is listed, so a category with no flags looks like one with a few.
-  const flagCounts = Object.fromEntries(QC_CATEGORIES.map((c) => [QC_CATEGORY_LABELS[c], 0])) as Record<string, number>
-  for (const f of snap.flags) if (f.category) flagCounts[QC_CATEGORY_LABELS[f.category]]++
+  // Every category is listed. Flags span variables and visits, so one participant can have many: each count is shown
+  // only when at least k participants are behind it; a category with no flags at all is a structural zero (0).
+  const cats = flagTable(snap, snap.flags.filter((f) => f.category), QC_CATEGORIES, (f) => f.category!)
+  const catCells = byPeople(ws, cats, false, true, cats.map((x) => x.n === 0))
   const unresolvedMeta = measures.filter((v) => v.meta.unit.status === 'unknown' || v.meta.definition.status === 'unknown').length
-  const needsReview = snap.flags.filter((f) => f.status === 'needs_review').length
+  const [review] = flagTable(snap, snap.flags, ['needs_review'], (f) => f.status)
+  const needsReview = byPeople(ws, [review], false, false, [review.n === 0])[0]
   const study = getStudyContext(ws.project, latest.id, snap.metadataVersion)
   // The same counts get_cohort_counts gives for the whole version with every visit selected.
   const versionShape = (id: string) => {
@@ -573,9 +660,9 @@ export function studyOverview(ws: Workspace) {
       variableGroups: [...areas.entries()].map(([name, e]) => ({ name, variables: e.count, nameStatus: e.status })),
       covariates: measures.filter((v) => v.covariate).map((v) => v.key),
       quasiIdentifiers: measures.filter((v) => v.quasiIdentifier).map((v) => v.key),
-      qcFlaggedObservations: partition(ws, flagCounts),
+      qcFlaggedObservations: Object.fromEntries(QC_CATEGORIES.map((c, i) => [QC_CATEGORY_LABELS[c], catCells[i]])),
       measuresWithUnknownUnitOrDefinition: unresolvedMeta,
-      formattingNeedingCuratorReview: count(ws, needsReview),
+      formattingNeedingCuratorReview: needsReview,
       comments: snap.annotations.length,
       savedViews: listViews(ws.project).length
     },
@@ -612,7 +699,8 @@ export function searchVariables(ws: Workspace, input: { query?: string; group?: 
       unit: v.meta.unit.value,
       aliases: v.aliases.length ? v.aliases.map((a) => a.text) : undefined,
       // number + missing + censored + text = the version's rows, which get_study_overview reports.
-      values: partition(ws, { ...v.counts }),
+      // Dataset-level counts: a kind of value with none is a structural zero, shown as 0.
+      values: partition(ws, { ...v.counts }, { fixed: (Object.keys(v.counts) as (keyof typeof v.counts)[]).filter((key) => v.counts[key] === 0) }),
       quasiIdentifier: v.quasiIdentifier || undefined,
       covariate: v.covariate || undefined,
       unknownMetadata: META_FIELDS.filter((f) => v.meta[f].status === 'unknown' && f !== 'displayLabel')
@@ -714,6 +802,8 @@ export function describeVariable(ws: Workspace, input: SelectionInput & { variab
   // Each visit's rows are one partition: missing + QC-excluded + the included values split by kind and label. Its
   // total is known when the visit's participants are shown, and hidden otherwise. The included, censored and text
   // counts are sums of its parts, shown only when they can be worked out from what is shown anyway.
+  // Kinds of value the variable never has in the dataset version are structural zeros: shown as 0 and known.
+  const present = kindsAnywhere(r, v.index)
   const byVisit = visits.map((vis, i) => {
     const rows = rowsOf[i]
     const sub = { ...sel, rows }
@@ -726,19 +816,19 @@ export function describeVariable(ws: Workspace, input: SelectionInput & { variab
         return o.value.k === kind && !o.qcExcludedBy.length ? [o.value.raw.trim()] : []
       })
     const cells: { part: 'missing' | 'qcExcluded' | 'numeric' | 'censored' | 'text' | 'category'; label?: string; n: number; fixed?: boolean }[] = [
-      { part: 'missing', n: c.missing },
-      { part: 'qcExcluded', n: c.qcExcluded }
+      { part: 'missing', n: c.missing, fixed: !present.has('missing') },
+      { part: 'qcExcluded', n: c.qcExcluded, fixed: !present.has('qcExcluded') }
     ]
     if (reportable) {
       const cats = labelCounts(rows.map((row) => categoryLabel(sub, row, v.index)).filter((l) => !isSpecialGroup(l)), orderedCategories(reportable), OTHER_CATEGORY)
       for (const [label, n] of Object.entries(cats)) cells.push({ part: 'category', label, n })
     } else {
-      // The summary's n reveals the numeric count, so that cell is never the one hidden.
-      cells.push({ part: 'numeric', n: c.numeric, fixed: withSummary })
+      // The numeric count is protected like the others; when it is hidden, the summary leaves out n.
+      cells.push({ part: 'numeric', n: c.numeric })
       const cens = named && named.censored.length ? labelCounts(valueLabels('censored'), named.censored, OTHER_CENSORED) : { '': c.censored }
-      for (const [label, n] of Object.entries(cens)) cells.push({ part: 'censored', label: label || undefined, n })
+      for (const [label, n] of Object.entries(cens)) cells.push({ part: 'censored', label: label || undefined, n, fixed: !present.has('censored') })
       const text = named && named.text.length ? labelCounts(valueLabels('text'), named.text, OTHER_TEXT) : { '': c.text }
-      for (const [label, n] of Object.entries(text)) cells.push({ part: 'text', label: label || undefined, n })
+      for (const [label, n] of Object.entries(text)) cells.push({ part: 'text', label: label || undefined, n, fixed: !present.has('text') })
     }
     const visitShown = visitTotals[i]
     const shown = protectList(
@@ -777,7 +867,7 @@ export function describeVariable(ws: Workspace, input: SelectionInput & { variab
       flaggedIncluded: { n: c.flaggedIncluded, show: isExact(included) },
       censoredValues: labelled('censored'),
       textCodes: labelled('text'),
-      summary: withSummary ? descriptive(ws, describe(nums), v.quasiIdentifier) : undefined,
+      summary: withSummary ? descriptive(ws, nums, v.quasiIdentifier, isExact(cellOf('numeric'))) : undefined,
       categories: labelled('category')
     }
   })
@@ -790,7 +880,8 @@ export function describeVariable(ws: Workspace, input: SelectionInput & { variab
   // counts, so they are not repeated here. Every other category is listed, with or without flags.
   const shownCats = QC_CATEGORIES.filter((c) => !r.spec.qc.exclude.includes(c))
   // One variable: one observation per participant per visit, so with several visits a count is thresholded on people.
-  const flagShown = byPeople(ws, shownCats.map((c) => ({ n: flags[c].observations, people: flags[c].participants })), visits.length <= 1, true)
+  const flagsAnywhere = qcImpact(snap, snap.rows.map((row) => row.index), [v.index], [...QC_CATEGORIES], sel.ctx.flagIndex)
+  const flagShown = byPeople(ws, shownCats.map((c) => ({ n: flags[c].observations, people: flags[c].participants })), visits.length <= 1, true, shownCats.map((c) => flagsAnywhere[c].observations === 0))
   const flagCells = Object.fromEntries(shownCats.map((c, i) => [flags[c].label, flagShown[i]]))
   const reviewFlags = snap.flags.filter((f) => f.variable === v.index && f.status === 'needs_review').length
   const headerNotes = snap.annotations.filter((a) => a.variable === v.index && a.row === null).map((a) => a.text)
@@ -871,13 +962,17 @@ export function summarize(ws: Workspace, input: SelectionInput & { variable: str
     return { grp, xs: kinds.xs, parts, people, withSummary: participantsOfRows(r.snap, kinds.rows.analysed) >= k && kinds.xs.length >= k }
   })
   // One flat partition of the selection's rows: for each group, analysed + missing + QC-excluded + censored + text
-  // (+ no transform). A group's observations are its subtotal. The summary's n reveals the analysed count, so that
-  // cell is never the one hidden. With several visits, a count from fewer than k participants is treated as empty.
+  // (+ no transform). A group's observations are its subtotal. A kind of value the variable never has in the dataset
+  // version is a structural zero: shown as 0 and known. The analysed count is protected like the others; when it is
+  // hidden, the summary leaves out n and everything that would give it back. With several visits, a count from fewer
+  // than k participants is treated as empty.
+  const present = kindsAnywhere(r, v.index, input.transform)
+  const structural = partNames.map((name) => name !== 'analysed' && !present.has(name))
   const masks = raw.map((x) => peopleMask(ws, r, x.parts))
   const prot = protectNested(
     raw.map((x) => x.parts.map((rows) => rows.length)),
     k,
-    { totalHidden: !isExact(sc.rows), fixed: raw.map((x) => partNames.map((_, j) => j === 0 && x.withSummary)), asZero: masks[0] ? (masks as boolean[][]) : undefined }
+    { totalHidden: !isExact(sc.rows), fixed: raw.map(() => structural), asZero: masks[0] ? (masks as boolean[][]) : undefined }
   )
   // With one visit, a group's participants are its observations. With several, participants per group are protected
   // on their own (they add up to the participants with groupFrom "participant") and hidden wherever the group's
@@ -892,7 +987,7 @@ export function summarize(ws: Workspace, input: SelectionInput & { variable: str
       observations: prot.subtotals[i],
       analysed,
       notAnalysed,
-      summary: x.withSummary ? descriptive(ws, describe(x.xs), v.quasiIdentifier) : `suppressed (fewer than ${k} values or participants, possibly none)`
+      summary: x.withSummary ? descriptive(ws, x.xs, v.quasiIdentifier, isExact(prot.cells[i][0])) : `suppressed (fewer than ${k} values or participants, possibly none)`
     }
   })
   censoredNote(v, warnings, 'notAnalysed.censored')
@@ -940,15 +1035,19 @@ export function compareGroups(ws: Workspace, input: SelectionInput & { variable:
     return { label: gr.label, xs: kinds.xs, people: participantsOfRows(r.snap, kinds.rows.analysed) }
   })
   // The same message whether a group is empty or has a few values.
-  const tooSmall = data.filter((d) => d.xs.length < Math.max(3, k) || d.people < k)
+  // Each group needs as many values as a distribution summary, so that its mean, SD and quartiles cannot give its values.
+  const minValues = Math.max(3, k, MIN_N(ws))
+  const tooSmall = data.filter((d) => d.xs.length < minValues || d.people < k)
   if (tooSmall.length)
-    throw new ToolError(`Group(s) ${tooSmall.map((d) => `"${d.label}"`).join(', ')} have fewer than ${Math.max(3, k)} usable values or fewer than ${k} participants (possibly none), so the comparison is suppressed. Choose other groups or broaden the selection.`)
+    throw new ToolError(`Group(s) ${tooSmall.map((d) => `"${d.label}"`).join(', ')} have fewer than ${minValues} usable values or fewer than ${k} participants (possibly none), so the comparison is suppressed. Choose other groups or broaden the selection.`)
   // Decided on the dataset version, not the selection, so the warnings say nothing about 0 versus a few.
   censoredNote(v, warnings, 'no count here; use summarize')
   noTransformNote(input.transform, v.header, warnings, '')
   const groupSummaries = data.map((d) => {
-    const s = describe(d.xs)
-    return { group: d.label, n: d.xs.length, mean: sig(s.mean), sd: sig(s.sd), median: sig(s.median), iqr: [sig(s.q1), sig(s.q3)], shapiroWilkP: pval(s.shapiro?.p) }
+    const p = summaryParts(ws, d.xs, v.quasiIdentifier)
+    const s = p.d
+    if (p.withheld !== null) return { group: d.label, n: d.xs.length, summary: p.withheld }
+    return { group: d.label, n: d.xs.length, mean: sig(s.mean), sd: sig(s.sd), median: p.quantilesOk ? sig(s.median) : QUANTILES_WITHHELD, iqr: p.quantilesOk ? [sig(s.q1), sig(s.q3)] : QUANTILES_WITHHELD, shapiroWilkP: pval(s.shapiro?.p) }
   })
   let tests: Record<string, unknown>
   if (data.length === 2) {
@@ -1037,16 +1136,24 @@ export function correlate(ws: Workspace, input: SelectionInput & { x: string; y:
   }
   repeatedWarning(ws, r, rows, warnings)
   const people = participantsOfRows(r.snap, rows)
-  if (x.length < Math.max(3, k) || people < k)
-    throw new ToolError(`Fewer than ${Math.max(3, k)} complete pairs or fewer than ${k} participants with both values (possibly none), so the correlation is suppressed. Broaden the selection.`)
+  // As many pairs as a distribution summary needs: the fit's residuals and intervals describe the points.
+  const minPairs = Math.max(3, k, MIN_N(ws))
+  if (x.length < minPairs || people < k)
+    throw new ToolError(`Fewer than ${minPairs} complete pairs or fewer than ${k} participants with both values (possibly none), so the correlation is suppressed. Broaden the selection.`)
   const withTransform = (input.transformX && input.transformX !== 'none') || (input.transformY && input.transformY !== 'none')
   // The pair counts add up to the selection's rows. The complete count is the n behind the test (its df shows it),
   // so it is never the part hidden. With several visits, a count from fewer than k participants is treated as empty.
+  // A pair count that must be 0 in every selection (from the kinds of value each variable has anywhere in the dataset
+  // version) is a structural zero: shown as 0 and known.
+  const kx = kindsAnywhere(r, xv.index, input.transformX)
+  const ky = kindsAnywhere(r, yv.index, input.transformY)
+  const structuralPair = (key: string) =>
+    key === 'missingX' ? !kx.has('missing') : key === 'missingY' ? !ky.has('missing') : key === 'missingBoth' ? !kx.has('missing') || !ky.has('missing') : key === 'qcExcluded' ? !kx.has('qcExcluded') && !ky.has('qcExcluded') : key === 'censoredOrText' ? !kx.has('censored') && !kx.has('text') && !ky.has('censored') && !ky.has('text') : key === 'noTransform' ? !kx.has('noTransform') && !ky.has('noTransform') : false
   const lists: [string, number[]][] = [['complete', rows], ['missingX', byKind.missingX], ['missingY', byKind.missingY], ['missingBoth', byKind.missingBoth], ['censoredOrText', byKind.censoredOrText], ['qcExcluded', byKind.qcExcluded], ...(withTransform ? [['noTransform', byKind.noTransform] as [string, number[]]] : [])]
   const pairCells = protectList(
     lists.map(([, l]) => l.length),
     k,
-    { totalHidden: !isExact(shapeOf(ws, r).rows), fixed: lists.map(([key]) => key === 'complete'), asZero: peopleMask(ws, r, lists.map(([, l]) => l)) }
+    { totalHidden: !isExact(shapeOf(ws, r).rows), fixed: lists.map(([key]) => key === 'complete' || structuralPair(key)), asZero: peopleMask(ws, r, lists.map(([, l]) => l)) }
   )
   const pairs = Object.fromEntries(lists.map(([key], i) => [key, pairCells[i]])) as Record<string, Cell>
   // Decided on the dataset version and the request, not the selection (see censoredNote).
@@ -1094,7 +1201,7 @@ export function correlationMatrix(ws: Workspace, input: SelectionInput & { varia
   const warnings = [...r.warnings]
   repeatedWarning(ws, r, r.sel.rows, warnings)
   const m = correlationFromSelection(r.sel, vars, input.method ?? 'spearman')
-  const min = Math.max(3, ws.policy.minCellSize)
+  const min = Math.max(3, ws.policy.minCellSize, MIN_N(ws))
   // With pooled visits, several pairs can come from one person: suppress on distinct participants as well as pairs.
   const grid = numericGrid(r.sel, vars)
   const pid = grid.rows.map((row) => r.snap.rows[row].participantId)
@@ -1110,9 +1217,19 @@ export function correlationMatrix(ws: Workspace, input: SelectionInput & { varia
   const tooFew = (i: number, j: number) => m.n[i][j] < min || people[i][j] < ws.policy.minCellSize
   const rr = m.r.map((row, i) => row.map((x, j) => (tooFew(i, j) ? null : sig(x, 3))))
   const top: { a: string; b: string; r: number; n: Cell }[] = []
+  // Pairwise n overlap, and with the selection's rows they give counts by inclusion and exclusion (rows − n is the
+  // rows missing either variable; the difference of two n is rows with one variable and not another). So the n are
+  // shown only if no small combination of them and the rows gives a count from 1 to k − 1 (see smallCombination);
+  // otherwise none is. With several visits, those counts are rows that can come from a few people, so no n is shown.
+  // The diagonal (rows with each variable) is not returned.
   const pooled = selectedVisits(r).length > 1
-  const pairN = (n: number, ppl: number): Cell => (!pooled ? count(ws, n) : K(ws) > 1 && ppl < K(ws) ? SUPPRESSED : n)
-  for (let i = 0; i < vars.length; i++) for (let j = i + 1; j < vars.length; j++) if (rr[i][j] !== null) top.push({ a: vars[i].key, b: vars[j].key, r: rr[i][j]!, n: pairN(m.n[i][j], people[i][j]) })
+  const cellN: Cell[][] = m.n.map((row) => row.map((n) => count(ws, n)))
+  const shownN: number[] = []
+  for (let i = 0; i < vars.length; i++) for (let j = i + 1; j < vars.length; j++) if (isExact(cellN[i][j])) shownN.push(cellN[i][j] as number)
+  const rowsShown = shapeOf(ws, r).rows
+  const leaks = (pooled && K(ws) > 1) || smallCombination([...shownN, ...(isExact(rowsShown) ? [rowsShown] : [])], K(ws)).found
+  const nOut: (Cell | null)[][] = cellN.map((row, i) => row.map((c, j) => (i === j ? null : leaks ? SUPPRESSED : c)))
+  for (let i = 0; i < vars.length; i++) for (let j = i + 1; j < vars.length; j++) if (rr[i][j] !== null) top.push({ a: vars[i].key, b: vars[j].key, r: rr[i][j]!, n: nOut[i][j]! })
   top.sort((a, b) => Math.abs(b.r) - Math.abs(a.r))
   const suppressed = vars.some((_, i) => vars.some((_, j) => tooFew(i, j)))
   if (suppressed) warnings.push(`Coefficients with fewer than ${min} complete pairs or fewer than ${ws.policy.minCellSize} distinct participants are shown as null.`)
@@ -1123,9 +1240,7 @@ export function correlationMatrix(ws: Workspace, input: SelectionInput & { varia
     selection: selectionInfo(ws, r),
     variables: vars.map((v) => ({ key: v.key, header: v.header })),
     r: rr,
-    // Pair counts overlap (they are not parts of one total), so each is suppressed on its own; with several visits, on
-    // the participants behind it (from fewer than k people, none included, it is "suppressed").
-    n: m.n.map((row, i) => row.map((n, j) => pairN(n, people[i][j]))),
+    n: nOut,
     strongestPairs: top.slice(0, 15),
     warnings
   }
@@ -1172,7 +1287,16 @@ export function principalComponents(ws: Workspace, input: SelectionInput & { var
     .map((b, i) => ({ ...b, i }))
     .sort((a, b) => sortKey(ws, blockerCount(b.i)) - sortKey(ws, blockerCount(a.i)) || a.i - b.i)
     .slice(0, 10)
-    .map((b) => ({ key: b.key, count: !isExact(kept.droppedRows) ? SUPPRESSED : !mask ? count(ws, b.count) : blockerPeople[b.i] >= k ? b.count : SUPPRESSED }))
+    .map((b) => {
+      // A variable that is never missing or unusable in the dataset version is a structural zero.
+      if (kindsAnywhere(r, vars.find((x) => x.key === b.key)!.index).size === 0) return { key: b.key, count: 0 as Cell }
+      return { key: b.key, count: !isExact(kept.droppedRows) ? SUPPRESSED : !mask ? count(ws, b.count) : blockerPeople[b.i] >= k ? b.count : SUPPRESSED }
+    })
+  // The counts overlap each other and the dropped rows (a row can miss several variables): if a small combination of
+  // them with the rows, complete and dropped rows gives a count from 1 to k − 1, none of them is shown.
+  const rowsShown = shapeOf(ws, r).rows
+  const known = [rowsShown, kept.completeRows, kept.droppedRows, ...blockers.map((b) => b.count)].filter(isExact)
+  if (smallCombination(known, k).found) for (const b of blockers) if (b.count !== 0) b.count = SUPPRESSED
   const gap = gapSuggestion(r.sel, vars, pin)
   const base = {
     exploratory: 'PCA on standardised variables (correlation matrix, like R prcomp(scale. = TRUE)). Complete cases only; nothing is imputed.',
@@ -1190,7 +1314,8 @@ export function principalComponents(ws: Workspace, input: SelectionInput & { var
   if (isExact(kept.completeRows) && isExact(kept.droppedRows) && pin.dropped > pin.rows.length)
     warnings.push(`Complete-case analysis kept only ${kept.completeRows} of the selection's rows (${kept.droppedRows} dropped); results describe that subset, which may not be representative.`)
   // Checked before anything else can fail, so an empty and a small complete set give the same answer.
-  if (keptPeople < k || pin.rows.length < k) return { ...base, error: `Fewer than ${k} complete rows or participants (possibly none); PCA suppressed.`, warnings }
+  const minRows = Math.max(k, MIN_N(ws))
+  if (keptPeople < k || pin.rows.length < minRows) return { ...base, error: `Fewer than ${minRows} complete rows or ${k} participants (possibly none); PCA suppressed.`, warnings }
   if (!result || plot.error) return { ...base, error: plot.error ?? 'PCA could not be computed.', warnings }
   repeatedWarning(ws, r, pin.rows, warnings)
   const comps = Math.min(input.components ?? 3, result.k)
@@ -1200,7 +1325,8 @@ export function principalComponents(ws: Workspace, input: SelectionInput & { var
     const idx = new Map(pin.rows.map((row, i) => [row, i]))
     // Scores are centred, so sum(n × mean) = 0 over groups: a group whose size is hidden must not show its means,
     // or its size could be solved for. Rows from pooled visits can be few people: suppress on participants too.
-    const shownMeans = grs.map((gr, gi) => isExact(ns[gi]) && gr.rows.length >= k && participantsOfRows(r.snap, gr.rows) >= k)
+    // A group's mean scores are a summary of its rows: they need the minimum summary n.
+    const shownMeans = grs.map((gr, gi) => isExact(ns[gi]) && gr.rows.length >= Math.max(k, MIN_N(ws)) && participantsOfRows(r.snap, gr.rows) >= k)
     // For the same reason, a single group with means withheld could have them worked out from the others
     // (mean = −sum(other n × mean) / n): then the means of the smallest group shown are withheld as well.
     if (shownMeans.filter((x) => !x).length === 1 && shownMeans.some(Boolean)) {
@@ -1236,7 +1362,8 @@ export function changeBetweenVisits(ws: Workspace, input: SelectionInput & { var
   const v = measure(r, input.variable)
   const g = checkGroupVar(r, input.groupBy)
   const k = K(ws)
-  const minPairs = Math.max(3, k)
+  // As for any distribution summary: with fewer pairs, the changes could be worked out from their summary.
+  const minPairs = Math.max(3, k, MIN_N(ws))
   const warnings = [...r.warnings]
   const [fromId, toId] = r.spec.visitIds as string[]
   const byPid = new Map<string, { from?: number; to?: number }>()
@@ -1292,19 +1419,25 @@ export function changeBetweenVisits(ws: Workspace, input: SelectionInput & { var
   const out = groups.map((gr, gi) => {
     const ps = gr.rows.map((row) => pairByRow.get(row)!)
     if (!withStats[gi]) return { group: gr.label, participants: both[offset + gi], change: `suppressed (fewer than ${minPairs} participants with both visits, possibly none)` }
-    const d = describe(ps.map((p) => p.b - p.a))
-    const a = describe(ps.map((p) => p.a))
-    const b = describe(ps.map((p) => p.b))
+    const dp = summaryParts(ws, ps.map((p) => p.b - p.a), v.quasiIdentifier)
+    const ap = summaryParts(ws, ps.map((p) => p.a), v.quasiIdentifier)
+    const bp = summaryParts(ws, ps.map((p) => p.b), v.quasiIdentifier)
+    const d = dp.d
+    // A centre is withheld where the summary gate withholds that visit's summary (all values equal).
+    const centre = (x: typeof ap, what: 'mean' | 'median') => (x.withheld !== null ? x.withheld : what === 'median' && !x.quantilesOk ? QUANTILES_WITHHELD : sig(x.d[what]))
     // increased + decreased + unchanged = the group's participants, which are shown.
     const dir = partition(ws, { increased: ps.filter((p) => p.b > p.a).length, decreased: ps.filter((p) => p.b < p.a).length, unchanged: ps.filter((p) => p.b === p.a).length })
     return {
       group: gr.label,
       participants: ps.length,
-      fromMean: sig(a.mean),
-      toMean: sig(b.mean),
-      fromMedian: sig(a.median),
-      toMedian: sig(b.median),
-      change: { meanChange: sig(d.mean), meanChangeCi95: ci(d.meanCi), sdChange: sig(d.sd), medianChange: sig(d.median), medianChangeCi95: ci(d.medianCi) },
+      fromMean: centre(ap, 'mean'),
+      toMean: centre(bp, 'mean'),
+      fromMedian: centre(ap, 'median'),
+      toMedian: centre(bp, 'median'),
+      change:
+        dp.withheld !== null
+          ? dp.withheld
+          : { meanChange: sig(d.mean), meanChangeCi95: ci(d.meanCi), sdChange: sig(d.sd), medianChange: dp.quantilesOk ? sig(d.median) : QUANTILES_WITHHELD, medianChangeCi95: dp.medianCiOk ? ci(d.medianCi) : MEDIAN_CI_WITHHELD },
       ...dir
     }
   })
@@ -1335,14 +1468,15 @@ const FLAG_STATUSES = ['legend_exact', 'legend_tentative', 'needs_review', 'unre
  * visit), the count is the participants and is protected as a partition instead. With `complement`, if exactly one
  * count in the list is hidden, the smallest one shown is hidden as well, so that a total elsewhere cannot give it back.
  */
-function byPeople(ws: Workspace, items: { n: number; people: number }[], onePerParticipant: boolean, complement: boolean): Cell[] {
+function byPeople(ws: Workspace, items: { n: number; people: number }[], onePerParticipant: boolean, complement: boolean, structural: boolean[] = []): Cell[] {
   const k = K(ws)
-  if (onePerParticipant) return complement ? protectList(items.map((x) => x.n), k, { totalHidden: true }) : items.map((x) => count(ws, x.n))
-  const out: Cell[] = items.map((x) => (k > 1 && x.people < k ? SUPPRESSED : x.n))
+  // A structural zero (none anywhere in the dataset version) is public: shown as 0, never hidden or used as a complement.
+  if (onePerParticipant) return complement ? protectList(items.map((x) => x.n), k, { totalHidden: true, fixed: structural }) : items.map((x, i) => (structural[i] ? 0 : count(ws, x.n)))
+  const out: Cell[] = items.map((x, i) => (structural[i] ? 0 : k > 1 && x.people < k ? SUPPRESSED : x.n))
   if (complement && out.filter((c) => !isExact(c)).length === 1) {
     let j = -1
     out.forEach((c, i) => {
-      if (isExact(c) && (j < 0 || items[i].n < items[j].n)) j = i
+      if (isExact(c) && !structural[i] && (j < 0 || items[i].n < items[j].n)) j = i
     })
     if (j >= 0) out[j] = SUPPRESSED
   }
@@ -1377,33 +1511,42 @@ export function qcOverview(ws: Workspace, input: SelectionInput & { variables?: 
       const qcExcluded = obs((o) => o.value.k !== 'missing' && o.qcExcludedBy.length > 0)
       const censored = obs((o) => o.value.k === 'censored' && !o.qcExcludedBy.length)
       const text = obs((o) => o.value.k === 'text' && !o.qcExcludedBy.length)
-      return { i, key: v.key, header: v.header, flagged, missing, censored, text, qcExcluded }
+      const kinds = kindsAnywhere(r, v.index)
+      const flaggedAnywhere = snap.rows.some((row) => flaggedRows.has(`${row.index}:${v.index}`))
+      const structural = { flagged: !flaggedAnywhere, missing: !kinds.has('missing'), qcExcluded: !kinds.has('qcExcluded'), censored: !kinds.has('censored'), text: !kinds.has('text') }
+      return { i, key: v.key, header: v.header, flagged, missing, censored, text, qcExcluded, structural }
     })
     .sort((a, b) => sortKey(ws, b.flagged.people) - sortKey(ws, a.flagged.people) || sortKey(ws, b.missing.people) - sortKey(ws, a.missing.people) || a.i - b.i)
     .slice(0, 20)
   // Each column counts observations of one variable: one per participant with one visit, possibly several with more.
   // Flagged and QC-excluded counts add up, over the variables, to totals that the categories below come close to,
   // so a lone hidden count in those columns is protected by hiding another.
-  const col = (pick: (x: (typeof top)[number]) => { n: number; people: number }, complement: boolean) => byPeople(ws, top.map(pick), singleVisit, complement)
-  const flaggedCol = col((x) => x.flagged, true)
-  const excludedCol = col((x) => x.qcExcluded, true)
-  const missingCol = col((x) => x.missing, false)
-  const censoredCol = col((x) => x.censored, false)
-  const textCol = col((x) => x.text, false)
+  // A kind of value a variable never has in the dataset version is a structural zero, shown as 0.
+  type Kind = 'flagged' | 'missing' | 'qcExcluded' | 'censored' | 'text'
+  const col = (kind: Kind, complement: boolean) => byPeople(ws, top.map((x) => x[kind]), singleVisit, complement, top.map((x) => x.structural[kind]))
+  const flaggedCol = col('flagged', true)
+  const excludedCol = col('qcExcluded', true)
+  const missingCol = col('missing', false)
+  const censoredCol = col('censored', false)
+  const textCol = col('text', false)
   const perVar = top.map((x, j) => ({ key: x.key, header: x.header, flagged: flaggedCol[j], missing: missingCol[j], censored: censoredCol[j], text: textCol[j], qcExcluded: excludedCol[j] }))
-  const statusCounts = Object.fromEntries(FLAG_STATUSES.map((s) => [s, 0])) as Record<string, number>
-  for (const f of snap.flags) if (f.category) statusCounts[f.status] = (statusCounts[f.status] ?? 0) + 1
+  // Flags of the whole dataset version by status: thresholded on the participants behind them, zeros structural.
+  const statuses = flagTable(snap, snap.flags.filter((f) => f.category), FLAG_STATUSES, (f) => f.status)
+  const statusCells = byPeople(ws, statuses, false, true, statuses.map((x) => x.n === 0))
   // A category's observations span variables (and visits), so one participant can contribute many: they are shown
   // only when at least k participants contribute, and otherwise look exactly as they would for none.
+  // A category with no flags on these variables anywhere in the dataset version is a structural zero.
   const cats = Object.entries(impact)
-  const obsCells = byPeople(ws, cats.map(([, x]) => ({ n: x.observations, people: x.participants })), false, true)
+  const anywhere = qcImpact(snap, snap.rows.map((row) => row.index), vars.map((v) => v.index), [...QC_CATEGORIES], sel.ctx.flagIndex)
+  const catStructural = cats.map(([cat]) => anywhere[cat].observations === 0)
+  const obsCells = byPeople(ws, cats.map(([, x]) => ({ n: x.observations, people: x.participants })), false, true, catStructural)
   return {
     selection: selectionInfo(ws, r),
     policy: `Excluded categories: ${r.spec.qc.exclude.map((c) => QC_CATEGORY_LABELS[c]).join(', ') || 'none'}. Flagged values in other categories are included in analyses.`,
     byCategory: Object.fromEntries(
-      cats.map(([cat, x], i) => [x.label, { observations: obsCells[i], participants: count(ws, x.participants), excludedNow: r.spec.qc.exclude.includes(cat as QcCategory) }])
+      cats.map(([cat, x], i) => [x.label, { observations: obsCells[i], participants: catStructural[i] ? 0 : count(ws, x.participants), excludedNow: r.spec.qc.exclude.includes(cat as QcCategory) }])
     ),
-    flagStatus: partition(ws, statusCounts),
+    flagStatus: Object.fromEntries(FLAG_STATUSES.map((st, i) => [st, statusCells[i]])),
     statusMeaning: {
       legend_exact: 'Colour exactly matches a legend entry.',
       needs_review: 'Colour resembles a legend QC colour; a curator must confirm. Never confirmed automatically.',

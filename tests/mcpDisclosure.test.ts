@@ -10,8 +10,8 @@ import { Project } from '../src/main/project'
 import { commitImport, parseSource, previewMapping, validate } from '../src/main/importService'
 import { Workspace } from '../src/mcp/workspace'
 import { setCellExclusion } from '../src/main/curation'
-import { changeBetweenVisits, cohortCounts, compareGroups, correlate, correlationMatrix, describeVariable, principalComponents, qcOverview, summarize } from '../src/mcp/tools'
-import { feasibleRanges, isExact, protectList, protectNested, protectPartition, ruleAwareValues, show, SUPPRESSED, type Cell } from '../src/mcp/disclosure'
+import { changeBetweenVisits, cohortCounts, compareGroups, correlate, correlationMatrix, describeVariable, principalComponents, qcOverview, studyOverview, summarize } from '../src/mcp/tools'
+import { feasibleRanges, isExact, protectList, protectNested, protectPartition, ruleAwareValues, show, smallCombination, SUPPRESSED, type Cell } from '../src/mcp/disclosure'
 
 const K = 5
 
@@ -69,7 +69,7 @@ beforeAll(() => {
   importCsv(p, singleVisitCsv(), 'synthetic_single.csv')
   importCsv(p, twoVisitCsv(), 'synthetic_two_visits.csv')
   ws = Workspace.open(p.dir)
-  open = new Workspace(ws.project, { mode: 'aggregate', minCellSize: 1, showExtremes: false })
+  open = new Workspace(ws.project, { mode: 'aggregate', minCellSize: 1, showExtremes: false, minSummaryN: 1 })
 })
 afterAll(() => {
   ws.close()
@@ -161,7 +161,8 @@ describe('MCP disclosure: subtraction within one result', () => {
       const flatFixed: boolean[] = []
       res.groups.forEach((g, i) => {
         const t = parts(truth.groups[i]) as number[]
-        const fixed = [typeof g.summary !== 'string', false, false, false, false]
+        // The analysed count is protected like the others now (n leaves the summary when it is hidden).
+        const fixed = [false, false, false, false, false]
         expectUnpinned(parts(g), g.observations, t, fixed)
         flatShown.push(...parts(g))
         flatTruth.push(...t)
@@ -172,11 +173,12 @@ describe('MCP disclosure: subtraction within one result', () => {
       // The groups' observations against the rows.
       expectUnpinned(res.groups.map((g) => g.observations), res.selection.rows, truth.groups.map((g) => g.observations as number))
     }
-    // The case from the review: a group with five values analysed and one not. Its four "not analysed" counts are
-    // all "<5", and its observations are not shown, because with them the one value not analysed could be placed.
+    // The case from the review: a group with five values analysed and one not. Its "not analysed" counts are "<5"
+    // (QC-excluded is 0: Marker has no QC-excluded value anywhere, a structural zero), and its observations are not
+    // shown, because with them the one value not analysed could be placed.
     const a = summarize(ws, { datasetVersion: 1, variable: 'Marker', groupBy: 'Grp' }).groups.find((g) => g.group === 'C')!
     expect(a.analysed).toBe(5)
-    expect(Object.values(a.notAnalysed)).toEqual(['<5', '<5', '<5', '<5'])
+    expect(Object.values(a.notAnalysed)).toEqual(['<5', 0, '<5', '<5'])
     expect(a.observations).toBe(SUPPRESSED)
     expect(a.participants).toBe(SUPPRESSED)
     // With one group, its observations are the selection's rows, shown anyway.
@@ -226,7 +228,7 @@ describe('MCP disclosure: subtraction within one result', () => {
       const named = Object.keys(b.textCodes ?? {}).filter((k) => !k.startsWith('('))
       const textTruth = b.textCodes ? [...named.map((k) => t.textCodes[k] as number), t.counts.text - named.reduce((a, k) => a + t.textCodes[k], 0)] : [t.counts.text]
       const shown = [b.counts.missing, b.counts.qcExcluded, b.counts.numeric, b.counts.censored, ...textCells]
-      expectUnpinned(shown, b.participants, [t.counts.missing, t.counts.qcExcluded, t.counts.numeric, t.counts.censored, ...textTruth], [false, false, !!b.summary, false, ...textCells.map(() => false)])
+      expectUnpinned(shown, b.participants, [t.counts.missing, t.counts.qcExcluded, t.counts.numeric, t.counts.censored, ...textTruth], [false, false, false, false, ...textCells.map(() => false)])
     }
     const code = describeVariable(ws, { datasetVersion: 1, variable: 'Code' })
     // "QNS" is held by five participants and named; "XYZ" by one and only counted.
@@ -422,7 +424,7 @@ function openTwin(t: Twin): { ws: Workspace; open: Workspace; done: () => void }
   const w = Workspace.open(proj.dir)
   return {
     ws: w,
-    open: new Workspace(w.project, { mode: 'aggregate', minCellSize: 1, showExtremes: false }),
+    open: new Workspace(w.project, { mode: 'aggregate', minCellSize: 1, showExtremes: false, minSummaryN: 1 }),
     done: () => {
       w.close()
       proj.close()
@@ -504,7 +506,7 @@ describe('MCP disclosure: warnings and notes do not depend on 0 versus 1..k−1 
   let D: ReturnType<typeof openTwin>
   beforeAll(() => {
     A = openTwin({})
-    C = openTwin({ censoredMarker: [21, 22], positiveNeg: [1, 2] })
+    C = openTwin({ censoredMarker: [25, 26], positiveNeg: [1, 2] })
     D = openTwin({ censoredMarker: [7, 8] })
   })
   afterAll(() => {
@@ -609,18 +611,20 @@ describe('MCP disclosure: observations from fewer than k participants (review fi
         }
       }
     }
-    const none = build([])
     const one = build([id(4)])
     try {
-      const cat = (w: Workspace) => (qcOverview(w, {}).byCategory as Record<string, { observations: Cell; participants: Cell }>)['Curator exclusion']
-      expect(cat(one.w)).toEqual(cat(none.w))
-      expect(cat(one.w).observations).toBe(SUPPRESSED)
-      expect(cat(one.w).participants).toBe('<5')
+      // The same dataset, two selections: with participant 4 (six excluded observations from one person) and without
+      // (Age 25 and over, so none). Both must read the same.
+      const cat = (w: Workspace, sel: object) => (qcOverview(w, sel).byCategory as Record<string, { observations: Cell; participants: Cell }>)['Curator exclusion']
+      expect(cat(one.w, {})).toEqual(cat(one.w, { where: [{ variable: 'Age', min: 25 }] }))
+      expect(cat(one.w, {}).observations).toBe(SUPPRESSED)
+      expect(cat(one.w, {}).participants).toBe('<5')
+      // A category with no flags anywhere in the dataset version is a structural zero, shown as 0.
+      expect((qcOverview(one.w, {}).byCategory as Record<string, { observations: Cell }>)['Unresolved formatting'].observations).toBe(0)
       // Not vacuous: six observations were excluded.
       const open = new Workspace(one.w.project, { mode: 'aggregate', minCellSize: 1, showExtremes: false })
       expect((qcOverview(open, {}).byCategory as Record<string, { observations: Cell }>)['Curator exclusion'].observations).toBe(6)
     } finally {
-      none.done()
       one.done()
     }
   })
@@ -636,8 +640,9 @@ describe('MCP disclosure: PCA group means (review finding 6)', () => {
       const shown = res.groupMeanScores.length - hidden
       expect(hidden === 1 && shown > 0, `Age ≥ ${min}`).toBe(false)
     }
-    // With every group large enough, every group's means are shown.
-    const res = principalComponents(ws, { datasetVersion: 1, variables: ['Marker', 'Marker2'], groupBy: 'Grp' }) as Record<string, any>
+    // With every group large enough (here with the minimum summary n lowered to k), every group's means are shown.
+    const low = new Workspace(ws.project, { ...ws.policy, minSummaryN: 5 })
+    const res = principalComponents(low, { datasetVersion: 1, variables: ['Marker', 'Marker2'], groupBy: 'Grp' }) as Record<string, any>
     expect(res.groupMeanScores.map((g: { meanScores: unknown }) => g.meanScores === 'suppressed')).toEqual([false, false, false])
   })
 })
@@ -645,7 +650,8 @@ describe('MCP disclosure: PCA group means (review finding 6)', () => {
 describe('MCP disclosure: rows from fewer than k participants in pooled visits', () => {
   // Version 2 pools two visits. Participants 18..22 are "East" (5 people, so the label is named). In P, East's Marker
   // is missing for all five; in Q only for 21 and 22, so East has 6 complete rows from 3 people (18..20, both visits).
-  // M has Marker missing for 2, 14 and 26 (5 rows from 3 people); N for nobody.
+  // M has Marker missing for 2, 14 and 26 (5 rows from 3 people); N for 26 only (1 row). Both have some missing values,
+  // so in both the missing count is not a structural zero.
   let P: ReturnType<typeof openTwin>
   let Q: ReturnType<typeof openTwin>
   let M: ReturnType<typeof openTwin>
@@ -655,7 +661,7 @@ describe('MCP disclosure: rows from fewer than k participants in pooled visits',
     P = openTwin({ east, missingMarker: [2, 14, 26, ...east] })
     Q = openTwin({ east, missingMarker: [2, 14, 26, 21, 22] })
     M = openTwin({})
-    N = openTwin({ missingMarker: [] })
+    N = openTwin({ missingMarker: [26] })
   })
   afterAll(() => {
     for (const t of [P, Q, M, N]) t.done()
@@ -682,7 +688,7 @@ describe('MCP disclosure: rows from fewer than k participants in pooled visits',
   })
 
   it('summarize and correlate: a count of 5 rows from 3 people looks like a count of none', () => {
-    // Missing Marker: 5 rows from 3 people in M, none in N. Everything except the analysed / complete count (the n
+    // Missing Marker: 5 rows from 3 people in M, one row in N. Everything except the analysed / complete count (the n
     // behind the statistics, which differs by those 5 rows) must read the same.
     const na = (w: Workspace) => summarize(w, { ...sel, variable: 'Marker', groupBy: 'Grp' }).groups.map((g) => [g.group, g.notAnalysed, g.observations])
     expect(na(M.ws)).toEqual(na(N.ws))
@@ -695,8 +701,164 @@ describe('MCP disclosure: rows from fewer than k participants in pooled visits',
     // Not vacuous.
     expect(summarize(M.open, { ...sel, variable: 'Marker' }).groups[0].notAnalysed.missing).toBe(5)
     expect(correlate(M.open, { ...sel, x: 'Marker', y: 'Marker2' }).pairs.missingX).toBe(5)
-    // The pair counts of correlation_matrix too.
+    // The pair counts of correlation_matrix too: with pooled visits none is returned, and the diagonal is left out.
     const n = (w: Workspace) => correlationMatrix(w, { ...sel, variables: ['Marker', 'Marker2'] }).n
-    expect(n(M.ws)[0][0]).toBe(n(M.open)[0][0]) // many people: shown
+    expect(n(M.ws)).toEqual(n(N.ws))
+    expect(n(M.ws)).toEqual([[null, SUPPRESSED], [SUPPRESSED, null]])
+  })
+})
+
+/**
+ * Version 1, one visit, 60 participants: Age 21..80 (one per year), Grp A/B/C of 20, Z with distinct values, X missing
+ * for 2 participants and Y for 3 (one in common), D equal to 4 for everyone in group A. Version 2 is the clean case:
+ * the same 60 participants and groups, every value present, nothing flagged.
+ */
+const zOf = (i: number) => Number((1 + ((i * 13) % 19) * 0.3 + i * 0.001).toFixed(3))
+function smallNCsv(): string {
+  const lines = ['Subject_ID,Event Name,Age,Grp,Z,X,Y,D']
+  for (let i = 1; i <= 60; i++) {
+    const grp = i <= 20 ? 'A' : i <= 40 ? 'B' : 'C'
+    const x = [3, 4].includes(i) ? '' : (10 + ((i * 37) % 23) * 0.7).toFixed(2)
+    const y = [4, 7, 8].includes(i) ? '' : (5 + ((i * 11) % 17) * 0.4).toFixed(2)
+    const dv = grp === 'A' ? '4' : (3 + (i % 7) * 0.5).toFixed(1)
+    lines.push(`${id(i)},Baseline,${20 + i},${grp},${zOf(i)},${x},${y},${dv}`)
+  }
+  return lines.join('\n') + '\n'
+}
+function cleanCsv(): string {
+  const lines = ['Subject_ID,Event Name,Grp,Z,W']
+  for (let i = 1; i <= 60; i++) lines.push(`${id(i)},Baseline,${i <= 20 ? 'A' : i <= 40 ? 'B' : 'C'},${zOf(i)},${(2 + ((i * 7) % 29) * 0.2).toFixed(2)}`)
+  return lines.join('\n') + '\n'
+}
+
+/** Every whole number ≥ 0 in a result, except identifiers of versions and settings. */
+function countsIn(x: unknown, skip = new Set(['datasetVersion', 'metadataVersion', 'version', 'components', 'summary', 'r', 'loadings', 'groupMeanScores'])): number[] {
+  if (typeof x === 'number') return Number.isInteger(x) && x >= 0 ? [x] : []
+  if (Array.isArray(x)) return x.flatMap((y) => countsIn(y, skip))
+  if (x && typeof x === 'object') return Object.entries(x).flatMap(([key, y]) => (skip.has(key) ? [] : countsIn(y, skip)))
+  return []
+}
+
+describe('MCP disclosure: values worked out from small summaries (review round 3)', () => {
+  let root: string
+  let w: Workspace
+  let low: Workspace
+  let proj: Project
+  beforeAll(() => {
+    root = mkdtempSync(join(tmpdir(), 'bari-mcp-small-'))
+    proj = Project.create(root, 'SmallN')
+    importCsv(proj, smallNCsv(), 'small.csv')
+    importCsv(proj, cleanCsv(), 'clean.csv')
+    w = Workspace.open(proj.dir)
+    // The behaviour before the minimum summary n, to show each attack is real.
+    low = new Workspace(w.project, { ...w.policy, minSummaryN: 1 })
+  })
+  afterAll(() => {
+    w.close()
+    proj.close()
+    rmSync(root, { recursive: true, force: true })
+  })
+  const truthZ = (minAge: number) => Array.from({ length: 80 - minAge + 1 }, (_, j) => zOf(minAge - 20 + j)).sort((a, b) => a - b)
+  type Summary = Record<string, unknown>
+  const summaryOf = (wk: Workspace, minAge: number, variable = 'Z') => summarize(wk, { datasetVersion: 1, variable, where: [{ variable: 'Age', min: minAge }] }).groups[0].summary as Summary
+
+  it('n = 5: the quartiles are three values, and the mean and SD give the other two; now withheld', () => {
+    const t = truthZ(76)
+    expect(t).toHaveLength(5)
+    // The attack on the old output: x2..x4 from the quartiles, then x1 + x5 and x1² + x5² from the mean and SD.
+    const s = summaryOf(low, 76) as Record<string, number>
+    const [x2, x3, x4] = [s.q1, s.median, s.q3]
+    const sum = 5 * s.mean - x2 - x3 - x4
+    const sq = 4 * s.sd ** 2 + 5 * s.mean ** 2 - x2 ** 2 - x3 ** 2 - x4 ** 2
+    const disc = Math.sqrt(Math.max(0, 2 * sq - sum ** 2))
+    const rebuilt = [(sum - disc) / 2, x2, x3, x4, (sum + disc) / 2]
+    rebuilt.forEach((v, i) => expect(v).toBeCloseTo(t[i], 1))
+    // With the default policy only n comes back.
+    const now = summaryOf(w, 76)
+    expect(Object.keys(now)).toEqual(['n', 'summary'])
+    expect(now.summary).toMatch(/fewer than 10 values/)
+  })
+
+  it('n = 6 and 7: the median interval ran from the lowest to the highest value; now withheld', () => {
+    for (const minAge of [75, 74]) {
+      const t = truthZ(minAge)
+      const old = summaryOf(low, minAge)
+      // The old interval [x(1), x(n)] gave the withheld minimum and maximum. Now the interval itself is withheld
+      // whenever an end is one of the two lowest or highest values, even with the minimum summary n lowered.
+      expect(typeof old.medianCi95).toBe('string')
+      expect(JSON.stringify(old)).not.toContain(String(t[0]))
+      expect(JSON.stringify(old)).not.toContain(String(t[t.length - 1]))
+      expect(Object.keys(summaryOf(w, minAge))).toEqual(['n', 'summary'])
+    }
+    // Where an interval is shown, both ends lie strictly inside the second-lowest and second-highest values.
+    for (const minAge of [21, 41, 61]) {
+      const s = summaryOf(w, minAge) as { medianCi95: unknown }
+      const t = truthZ(minAge)
+      if (Array.isArray(s.medianCi95)) {
+        expect(s.medianCi95[0]).toBeGreaterThan(t[1])
+        expect(s.medianCi95[1]).toBeLessThan(t[t.length - 2])
+      }
+    }
+  })
+
+  it('applies the same minimum to describe_variable, compare_groups and change summaries', () => {
+    const d = describeVariable(w, { datasetVersion: 1, variable: 'Z', where: [{ variable: 'Age', min: 75 }] }).byVisit[0] as { summary?: Summary }
+    expect(d.summary === undefined || Object.keys(d.summary).every((key) => key === 'n' || key === 'summary')).toBe(true)
+    expect(() => compareGroups(w, { datasetVersion: 1, variable: 'Z', groupBy: 'Grp', where: [{ variable: 'Age', min: 55 }] })).toThrow(/fewer than 10 usable values/)
+  })
+
+  it('withholds a summary whose values are all equal, which would be every value', () => {
+    const groups = summarize(w, { datasetVersion: 1, variable: 'D', groupBy: 'Grp' }).groups
+    const a = groups.find((g) => g.group === 'A')!.summary as Summary
+    expect(a.summary).toMatch(/all values are equal; the value is withheld/)
+    expect(JSON.stringify(a)).not.toMatch(/"mean"|"median"/)
+  })
+
+  it('leaves no count from 1 to k − 1 derivable by inclusion and exclusion in correlation_matrix, PCA and describe_variable', () => {
+    const sel = { datasetVersion: 1 }
+    // Not vacuous: the true pair counts and diagonal give 60 − 58 = 2 participants missing X.
+    const truth = correlationMatrix(new Workspace(w.project, { ...w.policy, minCellSize: 1 }), { ...sel, variables: ['X', 'Y', 'Z'] })
+    const trueN = [...truth.n.flat().filter((c): c is number => typeof c === 'number'), 58, 57, 60, 60]
+    expect(smallCombination(trueN, K).found).toBe(true)
+    const m = correlationMatrix(w, { ...sel, variables: ['X', 'Y', 'Z'] })
+    expect(m.n.every((row, i) => row[i] === null)).toBe(true)
+    expect(m.r[0][1]).not.toBeNull() // the coefficients are still shown
+    const rows = cohortCounts(w, sel).selection.rows
+    for (const res of [m, principalComponents(w, { ...sel, variables: ['X', 'Y', 'Z'] }), describeVariable(w, { ...sel, variable: 'X' }), describeVariable(w, { ...sel, variable: 'Y' })]) {
+      const found = smallCombination([...countsIn(res), ...(isExact(rows) ? [rows] : [])], K)
+      expect(found.found, found.example).toBe(false)
+    }
+  })
+
+  it('usability: one visit, 60 participants, groups of 20, nothing missing, flagged, censored or text', () => {
+    const sel = { datasetVersion: 2 }
+    const s = summarize(w, { ...sel, variable: 'Z', groupBy: 'Grp' })
+    for (const g of s.groups) {
+      expect(g.participants).toBe(20)
+      expect(g.observations).toBe(20)
+      expect(g.analysed).toBe(20)
+      expect(Object.values(g.notAnalysed)).toEqual([0, 0, 0, 0])
+      expect((g.summary as Summary).n).toBe(20)
+    }
+    const d = describeVariable(w, { ...sel, variable: 'Z' }).byVisit[0]
+    expect(d.participants).toBe(60)
+    expect((d.counts as Record<string, Cell>).included).toBe(60)
+    expect(compareGroups(w, { ...sel, variable: 'Z', groupBy: 'Grp' }).groups.map((g) => (g as { n: Cell }).n)).toEqual([20, 20, 20])
+  })
+
+  it('usability: one curator exclusion hides only what it touches; categories without flags anywhere show 0', () => {
+    const snap = w.snapshot(w.version(2).id)
+    const wVar = snap.variables.find((v) => v.header === 'W')!
+    setCellExclusion(proj, { datasetVersionId: w.version(2).id, varKey: wVar.key, participantId: id(7), visitId: snap.rows[0].visitId, excluded: true, author: 'Test RA', reason: 'synthetic' })
+    const w2 = Workspace.open(proj.dir)
+    try {
+      const qc = studyOverview(w2).latest!.qcFlaggedObservations as Record<string, Cell>
+      expect(qc['Curator exclusion']).toBe(SUPPRESSED)
+      for (const [cat, c] of Object.entries(qc)) if (cat !== 'Curator exclusion') expect(c).toBe(0)
+      // Z is untouched: still exact, group by group.
+      expect(summarize(w2, { datasetVersion: 2, variable: 'Z', groupBy: 'Grp' }).groups.map((g) => g.observations)).toEqual([20, 20, 20])
+    } finally {
+      w2.close()
+    }
   })
 })

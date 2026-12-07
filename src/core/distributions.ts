@@ -117,6 +117,7 @@ function incGammaUpper(a: number, x: number): number {
 
 /** Standard normal CDF Φ(z), accurate in both tails. */
 export function pnorm(z: number): number {
+  if (Number.isNaN(z)) return NaN
   if (!Number.isFinite(z)) return z > 0 ? 1 : 0
   const q = 0.5 * incGammaUpper(0.5, (z * z) / 2) // = P(Z > |z|)
   return z >= 0 ? 1 - q : q

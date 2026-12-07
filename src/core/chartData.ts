@@ -39,6 +39,9 @@ export interface DistributionData {
 }
 
 export const MISSING_GROUP = '(missing group value)'
+export const QC_EXCLUDED_GROUP = '(group value QC-excluded)'
+/** True only for the labels this module invents; a real category such as "(placebo)" is an ordinary group. */
+export const isSpecialGroup = (label: string): boolean => label === MISSING_GROUP || label === QC_EXCLUDED_GROUP
 
 function pointFrom(sel: SelectionResult, o: Observation): PlotPoint {
   const v = o.value as Extract<CellValue, { k: 'number' }>
@@ -55,7 +58,7 @@ export function categoryLabel(sel: SelectionResult, row: number, groupVar: numbe
   if (groupVar === null) return 'All selected'
   const o = getObservation(sel.ctx, row, groupVar)
   if (o.value.k === 'missing') return MISSING_GROUP
-  if (o.qcExcludedBy.length) return '(group value QC-excluded)'
+  if (o.qcExcludedBy.length) return QC_EXCLUDED_GROUP
   return o.value.k === 'number' ? o.value.raw.trim() : o.value.raw.trim()
 }
 
@@ -88,7 +91,7 @@ export function numericColumn(sel: SelectionResult, variable: number): number[] 
 
 /** Categories in display order: natural sort, missing/excluded labels last. */
 export function orderedCategories(cats: Iterable<string>): string[] {
-  const special = (c: string) => c.startsWith('(')
+  const special = isSpecialGroup
   return [...new Set(cats)].sort((a, b) => (special(a) !== special(b) ? (special(a) ? 1 : -1) : a.localeCompare(b, undefined, { numeric: true })))
 }
 

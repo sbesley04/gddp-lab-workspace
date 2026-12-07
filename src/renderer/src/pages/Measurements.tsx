@@ -392,7 +392,7 @@ function MetadataForm({ v, disabled, onSaved, onDirty }: { v: VariableInfo; disa
     }
   }
   return (
-    <div className="stack" style={{ gap: 0 }}>
+    <div className="stack meta-form" style={{ gap: 0 }}>
       {FIELDS.map(({ f, l, hint }) => {
         const d = draft[f]
         const dirty = changed.some((c) => c.f === f)

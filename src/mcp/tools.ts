@@ -5,7 +5,7 @@
 import type { CellValue, DatasetSnapshot, FilterCondition, QcCategory, SelectionSpec, VariableInfo } from '@core/types'
 import { DEFAULT_QC_POLICY, META_FIELDS, QC_CATEGORIES, QC_CATEGORY_LABELS } from '@core/types'
 import { computeSelection, countsFor, describeFilter, getObservation, isUsable, pairedObservations, qcImpact, type SelectionResult } from '@core/selection'
-import { categoryLabel, MISSING_GROUP, numericColumn, orderedCategories } from '@core/chartData'
+import { categoryLabel, isSpecialGroup, MISSING_GROUP, numericColumn, orderedCategories } from '@core/chartData'
 import {
   describe,
   hedgesG,
@@ -600,7 +600,7 @@ export function compareGroups(ws: Workspace, input: SelectionInput & { variable:
     const unknown = want.filter((w) => !groups.some((gr) => gr.label === w))
     if (unknown.length) throw new ToolError(`No group ${unknown.map((u) => `"${u}"`).join(', ')} in ${g.header}. Groups present: ${groups.map((gr) => gr.label).join(', ')}.`)
     groups = want.map((w) => groups.find((gr) => gr.label === w)!)
-  } else groups = groups.filter((gr) => !gr.label.startsWith('('))
+  } else groups = groups.filter((gr) => !isSpecialGroup(gr.label))
   if (groups.length < 2) throw new ToolError(`Need at least two groups to compare; ${g.header} has ${groups.length} in this selection.`)
   repeatedWarning(r, groups.flatMap((gr) => gr.rows), warnings)
   const basis = numericColumn(r.sel, v.index)

@@ -3,7 +3,7 @@
 import type { EChartsCoreOption } from 'echarts/core'
 import type { ChartConfig, ChartStyle, VariableInfo } from '@core/types'
 import type { DistributionData, ScatterData } from '@core/chartData'
-import { histogramBins } from '@core/chartData'
+import { histogramBins, isSpecialGroup } from '@core/chartData'
 import type { CorrelationMatrix, HeatmapData } from '@core/matrix'
 import type { PcaPlot, PcaResult } from '@core/pca'
 import { biplotScale, biplotVectors } from '@core/pca'
@@ -85,9 +85,9 @@ const CATEGORY_COLORS = ['#0072B2', '#E69F00', '#009E73', '#D55E00', '#CC79A7', 
 const MISSING_COLOR = '#b0b7c3'
 
 function categoryColors(categories: string[], notices: string[]): Map<string, string> {
-  const named = categories.filter((c) => !c.startsWith('('))
+  const named = categories.filter((c) => !isSpecialGroup(c))
   if (named.length > CATEGORY_COLORS.length) notices.push(`${named.length} categories: colours repeat after ${CATEGORY_COLORS.length}. Pick a covariate with fewer categories for an unambiguous legend.`)
-  return new Map(categories.map((c) => [c, c.startsWith('(') ? MISSING_COLOR : CATEGORY_COLORS[named.indexOf(c) % CATEGORY_COLORS.length]]))
+  return new Map(categories.map((c) => [c, isSpecialGroup(c) ? MISSING_COLOR : CATEGORY_COLORS[named.indexOf(c) % CATEGORY_COLORS.length]]))
 }
 
 // The legend names the covariate first ("Sex:"), so an exported chart says what its colours mean.

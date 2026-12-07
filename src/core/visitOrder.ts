@@ -1,7 +1,8 @@
 // Visit ordering: first appearance in the sheet, except that visits whose names differ only in a number
 // ("Month 2", "Month 6", "Visit 10") are put in numeric order within the slots they occupy.
 // Unrelated names (Screening, Baseline) keep their first-appearance order; no dates are inferred.
-const NUM_RE = /\d+(?:\.\d+)?/
+// A minus sign counts only at the start or after a space ("Day -14"), not as a separator ("V-2").
+const NUM_RE = /(?:(?<=^|\s)-)?\d+(?:\.\d+)?/
 
 function stemOf(name: string): string | null {
   return NUM_RE.test(name) ? name.replace(new RegExp(NUM_RE.source, 'g'), '#') : null

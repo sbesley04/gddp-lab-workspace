@@ -198,8 +198,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .project-card .sub { color: var(--text-3); font-size: 12px; }
 
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-radius: var(--r-xl); overflow: hidden; }
-.topbar { display: flex; align-items: center; gap: 12px; padding: 14px 18px 10px; min-height: 64px; }
-.topbar h2 { margin: 0; font-family: var(--font-display); font-size: 25px; font-weight: 760; letter-spacing: -0.025em; }
+.topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 14px 18px 10px; min-height: 64px; }
+.topbar > .row { flex-wrap: wrap; justify-content: flex-end; }
+.topbar .seg button, .topbar .btn { white-space: nowrap; }
+.topbar h2 { white-space: nowrap; margin: 0; font-family: var(--font-display); font-size: 25px; font-weight: 760; letter-spacing: -0.025em; }
 .topbar .subtitle { color: var(--text-3); font-size: 13.5px; margin-top: 1px; }
 .topbar .spacer { flex: 1; }
 .content { flex: 1; overflow: auto; padding: 4px 18px 18px; min-height: 0; }
@@ -421,6 +423,13 @@ pre.preview { margin: 0; padding: 12px 14px; font-family: var(--mono); font-size
 /* ---------- metadata form ---------- */
 .meta-row { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; gap: 14px; align-items: start; padding: 11px 8px; border-bottom: 1px solid var(--hairline); border-radius: 10px; transition: background 0.2s; }
 .meta-row:last-of-type { border-bottom: 0; }
+/* The detail column is narrow at the minimum window size: stack label, value and status instead of squeezing the value. */
+.meta-form { container-type: inline-size; }
+@container (max-width: 560px) {
+  .meta-row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .meta-label { flex-direction: row; align-items: center; padding-top: 0; }
+  .status-seg { justify-self: start; }
+}
 .meta-row.dirty { background: color-mix(in srgb, var(--accent) 6%, transparent); }
 .meta-label { display: flex; flex-direction: column; gap: 4px; padding-top: 7px; font-weight: 620; align-items: flex-start; }
 .status-seg { margin-top: 1px; }

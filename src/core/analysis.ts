@@ -138,7 +138,7 @@ export function shapiroWilk(sortedInput: number[]): ShapiroResult | null {
   const n = x.length
   if (n < 3 || n > 5000) return null
   const range = x[n - 1] - x[0]
-  if (range < 1e-19) return null
+  if (range < 1e-10) return null // as R: "all 'x' values are identical"
   const nn2 = Math.floor(n / 2)
   const a = new Array<number>(nn2 + 1).fill(0) // 1-based
   const c1 = [0, 0.221157, -0.147981, -2.07119, 4.434685, -2.706056]
@@ -337,6 +337,8 @@ export function mannWhitney(a: number[], b: number[]): MannWhitney | null {
   const N = n1 + n2
   const tieTerm = tieSizes.reduce((s, t) => s + t * t * t - t, 0)
   const sigma = Math.sqrt(((n1 * n2) / 12) * (N + 1 - tieTerm / (N * (N - 1))))
+  // Every value tied: no test is possible (R reports p = NA).
+  if (!(sigma > 0)) return null
   let z = w - (n1 * n2) / 2
   z = (z - Math.sign(z) * 0.5) / sigma
   const p = 2 * Math.min(pnorm(z), 1 - pnorm(z))
@@ -482,8 +484,10 @@ function fisherCi(r: number, se: number): Interval {
 export function pearson(x: number[], y: number[]): Correlation | null {
   const n = x.length
   if (n < 3) return null
-  const r = pearsonR(x, y)
-  if (!Number.isFinite(r)) return null
+  const raw = pearsonR(x, y)
+  if (!Number.isFinite(raw)) return null
+  // Rounding can give |r| slightly above 1 for exactly linear data.
+  const r = Math.max(-1, Math.min(1, raw))
   const df = n - 2
   const t = (r * Math.sqrt(df)) / Math.sqrt(1 - r * r)
   return { estimate: r, ci: n > 3 ? fisherCi(r, 1 / Math.sqrt(n - 3)) : null, statistic: t, df, p: Math.abs(r) === 1 ? 0 : ptTwoSided(t, df), method: "Pearson's r (t test; Fisher z CI)" }
@@ -575,7 +579,8 @@ export function linearFit(x: number[], y: number[]): LinearFit | null {
     sxy += (x[i] - mx) * (y[i] - my)
     syy += (y[i] - my) ** 2
   }
-  if (sxx === 0) return null
+  // A constant x or y leaves nothing to fit (R gives NaN statistics and warns).
+  if (sxx === 0 || syy === 0) return null
   const b = sxy / sxx
   const a = my - b * mx
   const resid = x.map((xi, i) => y[i] - (a + b * xi))
@@ -590,7 +595,7 @@ export function linearFit(x: number[], y: number[]): LinearFit | null {
     const t = est / se
     return { estimate: est, se, t, p: se === 0 ? 0 : ptTwoSided(t, df), ci: { lower: est - crit * se, upper: est + crit * se, level: CONF_LEVEL } }
   }
-  const r2 = syy === 0 ? 1 : 1 - sse / syy
+  const r2 = 1 - sse / syy
   const f = sse === 0 ? Infinity : (syy - sse) / (sse / df)
   const influential: { index: number; cooksD: number }[] = []
   x.forEach((xi, i) => {

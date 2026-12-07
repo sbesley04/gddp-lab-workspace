@@ -132,7 +132,7 @@ test('confirm dialog, double submit, filter validation, unsaved metadata and boa
 test('a metadata draft is not carried into another dataset version', async () => {
   const { app, page } = await launch(mkdtempSync(join(tmpdir(), 'bari-guards-v-')))
   await openDemo(page)
-  await mockDialogs(app, { open: [[join(root, 'tests/fixtures/demo_workbook_v2.xlsx')]] })
+  await mockDialogs(app, { open: [[join(root, 'tests/fixtures/demo_workbook_v2.xlsx')], [join(root, 'tests/fixtures/demo_workbook.xlsx')]] })
   await page.getByRole('button', { name: 'Import workbook' }).click()
   await page.getByRole('button', { name: /Choose file/ }).click()
   await page.getByRole('button', { name: 'Continue' }).click()
@@ -148,9 +148,23 @@ test('a metadata draft is not carried into another dataset version', async () =>
   await unit.fill('draft unit')
   const switcher = page.getByRole('button', { name: 'Switch dataset version' })
   await expect(switcher).toContainText('v2')
+  const discard = page.getByRole('alertdialog', { name: 'Discard unsaved changes?' })
+
+  // "Open v1" for an already-imported file is navigation too: it asks, and declining keeps v2 and the draft.
+  await page.getByRole('button', { name: 'Import workbook' }).click()
+  await page.getByRole('button', { name: /Choose file/ }).click()
+  await page.getByRole('button', { name: 'Open v1' }).click()
+  await expect(discard).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(discard).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Import a workbook' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('heading', { name: 'Import a workbook' })).toHaveCount(0)
+  await expect(switcher).toContainText('v2')
+  await expect(unit).toHaveValue('draft unit')
+
   await switcher.click()
   await page.locator('.popover .list-item', { hasText: /^v1 ·/ }).click()
-  const discard = page.getByRole('alertdialog', { name: 'Discard unsaved changes?' })
   await expect(discard).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(switcher).toContainText('v2')

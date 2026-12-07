@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { AlertTriangle, CheckCircle2, ChevronRight, FileSpreadsheet, Info, Loader2, OctagonX, Upload, X } from 'lucide-react'
 import { call } from '../api'
-import { useStore, errorText, canLeave, type ProjectState } from '../store'
+import { useStore, errorText, canLeave, navigate, type ProjectState } from '../store'
 import type { ValidationIssue, Segment } from '@importer/model'
 import type { Legend } from '@importer/legend'
 
@@ -120,7 +120,8 @@ export function ImportWizard() {
       toast('success', `Imported as dataset v${r.versionNumber}. The original file is stored read-only with its checksum.`)
       setFile(null)
       setOpen(false)
-      useStore.getState().setPage('overview')
+      // Consent was given before committing; switch without asking again.
+      useStore.setState({ page: 'overview' })
     })
 
   const errors = report?.issues.filter((i) => i.severity === 'error') ?? []
@@ -187,8 +188,12 @@ export function ImportWizard() {
                     <button
                       className="btn sm"
                       onClick={async () => {
-                        await useStore.getState().loadVersion(file.duplicateOf!.datasetVersionId, null)
-                        setOpen(false)
+                        // Opening another version is navigation: unsaved work elsewhere is asked about first.
+                        const ok = await navigate(async () => {
+                          useStore.setState({ viewContext: null })
+                          await useStore.getState().loadVersion(file.duplicateOf!.datasetVersionId, null)
+                        })
+                        if (ok) setOpen(false)
                       }}
                     >
                       Open v{file.duplicateOf.versionNumber}

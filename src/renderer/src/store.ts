@@ -138,6 +138,23 @@ export function canLeave(): Promise<boolean> {
   return pendingLeave
 }
 
+/**
+ * The one way to navigate: page, dataset version, saved view, or a chart change that comes with a page switch. The
+ * change runs only after every leave guard agrees, so a declined switch leaves everything as it was. Without guards
+ * it runs at once (synchronously). Resolves whether the change was made.
+ */
+export function navigate(change: () => void | Promise<void>): Promise<boolean> {
+  if (leaveGuards.size === 0) {
+    const r = change()
+    return r ? r.then(() => true) : Promise.resolve(true)
+  }
+  return canLeave().then(async (ok) => {
+    if (!ok) return false
+    await change()
+    return true
+  })
+}
+
 export const useStore = create<State>((set, get) => ({
   project: null,
   page: 'overview',
@@ -163,9 +180,7 @@ export const useStore = create<State>((set, get) => ({
 
   setPage: (page) => {
     if (page === get().page) return
-    // Without guards the switch stays synchronous; with one, it waits for the user's answer.
-    if (leaveGuards.size === 0) set({ page })
-    else void canLeave().then((ok) => ok && set({ page }))
+    void navigate(() => set({ page }))
   },
   setProject: async (project) => {
     set({ project, snapshot: null, versionId: null, asOf: null, viewContext: null, filter: emptyFilter(), qcExclude: [...DEFAULT_QC_POLICY.exclude], visitIds: 'all', chart: defaultChart(), highlight: [], hover: null, inspected: null })
@@ -219,6 +234,7 @@ export const useStore = create<State>((set, get) => ({
   },
   dismissToast: (id) => set({ toasts: get().toasts.filter((t) => t.id !== id) }),
   applyView: async (view, useCurrent = false) => {
+    if (!(await canLeave())) return
     const sel = view.spec.selection
     await get().loadVersion(sel.datasetVersionId, useCurrent ? null : view.metadataVersion)
     set({

@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog'
-import { useStore } from '../store'
+import { useStore, navigate } from '../store'
 import { VariableList } from './Pickers'
 
 /** ⌘K / Ctrl+K: jump to any measurement by header, alias, unit or column letter. */
@@ -21,11 +21,14 @@ export function CommandPalette() {
               value={null}
               onPick={(v) => {
                 if (!v) return
-                const st = useStore.getState()
-                const numeric = v.kind === 'numeric' || v.kind === 'mixed'
-                st.setChart(numeric ? { measureKey: v.key, type: st.chart.type === 'table' ? 'distribution' : st.chart.type } : { groupKey: v.key, type: 'distribution' })
-                st.setPage('explore')
                 setOpen(false)
+                // The chart changes only if the page switch goes ahead (unsaved edits may keep the user where they are).
+                void navigate(() => {
+                  const st = useStore.getState()
+                  const numeric = v.kind === 'numeric' || v.kind === 'mixed'
+                  st.setChart(numeric ? { measureKey: v.key, type: st.chart.type === 'table' ? 'distribution' : st.chart.type } : { groupKey: v.key, type: 'distribution' })
+                  useStore.setState({ page: 'explore' })
+                })
               }}
             />
           </div>

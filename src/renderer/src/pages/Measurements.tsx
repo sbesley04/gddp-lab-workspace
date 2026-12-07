@@ -4,7 +4,7 @@ import { Search, History, Save, ShieldAlert, BarChart3, Lock, BookOpen, X } from
 import type { DictionaryPlan } from '@core/redcapDictionary'
 import type { MetaFieldName, MetaStatus, VariableInfo } from '@core/types'
 import { call } from '../api'
-import { useStore, errorText, registerLeaveGuard, canLeave } from '../store'
+import { useStore, errorText, registerLeaveGuard, navigate } from '../store'
 import { useSubmit } from '../lib/useSubmit'
 import { confirmDialog } from '../components/ConfirmDialog'
 import { label, areaOf, STATUS_TEXT, INTERP_TEXT, shortDate } from '../lib/format'
@@ -306,7 +306,7 @@ function VariableEditor({ v, onDirty }: { v: VariableInfo; onDirty: (n: number) 
             <div className="small muted">Original header: <span style={{ color: 'var(--text)' }}>{v.header}</span> · column {v.letter} · {v.kind}</div>
           </div>
           <span className="spacer" />
-          <button className="btn sm" onClick={async () => { if (!(await canLeave())) return; const st = useStore.getState(); st.setChart({ measureKey: v.key, type: 'distribution' }); st.setPage('explore') }} disabled={v.kind === 'categorical' || v.kind === 'empty'}>
+          <button className="btn sm" onClick={() => void navigate(() => { useStore.getState().setChart({ measureKey: v.key, type: 'distribution' }); useStore.setState({ page: 'explore' }) })} disabled={v.kind === 'categorical' || v.kind === 'empty'}>
             <BarChart3 size={14} /> Explore
           </button>
         </div>

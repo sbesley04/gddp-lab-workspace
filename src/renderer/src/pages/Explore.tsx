@@ -11,7 +11,7 @@ import { QUARTILE_CONVENTION, type Summary } from '@core/stats'
 import { describeFilter, countsFor, observationsFor } from '@core/selection'
 import { formatNumber } from '@core/values'
 import { call } from '../api'
-import { useStore, errorText } from '../store'
+import { useStore, errorText, navigate } from '../store'
 import { useSelection, useVar, useSpec } from '../lib/selection'
 import { useProvenance } from '../lib/provenance'
 import { shortFingerprint } from '@core/provenance'
@@ -997,7 +997,7 @@ function MeasureContext({ v, title, compact, bare }: { v: VariableInfo; title?: 
       <div className="card-head">
         {bare ? <strong style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={v.header}>{label(v)}</strong> : <h3>{title ?? 'Measurement context'}</h3>}
         <span className="spacer" />
-        <button className="btn ghost sm" onClick={() => { useStore.setState({ page: 'measurements' }); sessionStorage.setItem('bari.focusVar', v.key) }}>Edit</button>
+        <button className="btn ghost sm" onClick={() => void navigate(() => { sessionStorage.setItem('bari.focusVar', v.key); useStore.setState({ page: 'measurements' }) })}>Edit</button>
       </div>
       <div className="small muted" style={{ marginBottom: 8 }} title={v.header}>
         {bare ? `Column ${v.letter}` : `${v.header} · column ${v.letter}`}

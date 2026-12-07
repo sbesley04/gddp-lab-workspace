@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import * as Popover from '@radix-ui/react-popover'
 import { BarChart3, BookmarkCheck, ClipboardList, Home, Search, HelpCircle, LogOut, PackageOpen, ShieldCheck, Upload, Archive, UserRound, ChevronsUpDown, Check, FileCheck2, AlertTriangle } from 'lucide-react'
 import { call } from '../api'
-import { useStore, errorText, canLeave, type Page } from '../store'
+import { useStore, errorText, canLeave, navigate, type Page } from '../store'
 import { useSubmit } from '../lib/useSubmit'
 import { shortDate } from '../lib/format'
 
@@ -118,9 +118,10 @@ function VersionSwitcher() {
                 onClick={async () => {
                   setOpen(false)
                   if (v.id === versionId && useStore.getState().asOf === null) return
-                  if (!(await canLeave())) return
-                  useStore.setState({ viewContext: null })
-                  await useStore.getState().loadVersion(v.id, null)
+                  await navigate(async () => {
+                    useStore.setState({ viewContext: null })
+                    await useStore.getState().loadVersion(v.id, null)
+                  })
                 }}
               >
                 <div style={{ flex: 1, minWidth: 0 }}>

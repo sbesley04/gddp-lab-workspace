@@ -41,6 +41,22 @@ Not in any installer yet. Build from source to use it.
 
 ### Fixed
 
+- Statistics: Mann–Whitney with every value tied, and a regression on a constant outcome, now give no test instead of p = 0 or R² = 1. Pearson on exactly linear data no longer shows NaN. Shapiro–Wilk refuses data with no real spread, as R does. Numbers never show as "-0.00".
+- A real category whose name starts with "(" (such as "(placebo)") is compared like any other group.
+- Visits named with negative numbers (Day -14, Day -7, Day 0) are put in study order.
+- The analysis log says that on log axes the scatter fit uses log10 values.
+- Import: rows and cells without an address, style indexes past the style table, a two-column semicolon CSV, CSV saved as Windows-1252 (read with a warning instead of losing µ, ² and °), numeric text too large for a number, and formula cells without a saved value (now a warning).
+- MCP server: `describe_variable` refuses the participant and visit columns and counts free text instead of listing it; rare category labels are merged; correlation matrix, PCA group means and `search_variables` counts are suppressed on distinct participants.
+- Exports and chart settings files record how many participants were listed, never their IDs. Snapshots and exports refuse a metadata version newer than the project.
+- Backup restore limits how far a backup may expand and requires the database in its manifest. Import and dictionary previews cannot be applied to a different project.
+- The message for a locked project no longer says every lock clears by itself, and says how to recover.
+- Select area kept working for only one drag (or none); it now stays on until you turn it off.
+- Unsaved metadata edits are kept when you tick a checkbox on the same page; a partly failed save says how many fields were saved. Board edits made just before leaving are saved.
+- Keyboard: boards open from a real button; participant drawer values and the nested add-filter button can be reached and are named.
+- The tour no longer comes back after finishing it with the arrow key. The inspector clears its reason when you pick another cell. Log axes reject bounds at or below zero. Holm-adjusted p-values are no longer bold. A single highlighted point is shown.
+- At the minimum window size the Explore header wraps instead of hiding Export, and the metadata form stacks instead of squeezing the text box.
+- "Analyze" is spelt "Analyse".
+
 - Numbered visits sort numerically on import (Month 2 before Month 6).
 - Chart SVG and PNG exports were malformed XML with the system and serif fonts.
 - The direct Box-Cox formula lost precision at large |λ|.

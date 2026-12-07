@@ -68,9 +68,9 @@ Importing the same file again is recognised by its checksum, and the app offers 
 - **Axes** fixes the minimum and maximum of each axis. Points outside the bounds are not drawn, and a note under the chart says how many. Statistics always use every selected observation.
 - **Style** opens the chart editor. Presets are Default (glass), Publication, High contrast, Colour-blind safe (Okabe–Ito) and Greyscale. You can also change point, flag, box and fit colours, background, text colour, font, font size, point size and opacity, gridlines, title and subtitle, and box fill. QC flags always keep their own shapes (▲ ◇), whatever the colours. Styles are saved with views.
 
-## Statistics (Analyze)
+## Statistics (Analyse)
 
-**Analyze** opens the statistics panel next to the chart. Nothing is calculated until you press **Compute statistics**. Close the panel to hide the results.
+**Analyse** opens the statistics panel next to the chart. Nothing is calculated until you press **Compute statistics**. Close the panel to hide the results.
 
 **One observation per participant.** Each row is one participant at one visit, and every test here assumes the rows are independent. If your selection holds more than one visit for any participant, the panel runs no test, confidence interval, normality check or fit. It says how many observations come from how many participants, shows plain descriptives, and offers a button for each visit (**Use only Baseline**). Pick one and the tests run. Fit lines, bands and mean ± CI are not drawn on the chart either until you do. Paired tests and change over time are not built yet.
 

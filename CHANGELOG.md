@@ -12,7 +12,7 @@ Not in any installer yet. Build from source to use it.
 - After that upgrade, the MCP server refuses a project until the app has opened it once.
 - Every analysis-log fingerprint (formerly "signature") changes. Charts saved earlier keep the old 8-character value in their footer.
 - The research-context package has two more files, `analysis_log.R` and `analysis_register.json`. In `manifest.json`, `analysisLog.signature` is now `analysisLog.fingerprint`.
-- The chart settings sidecar is now `bari-chart/2` and uses `fingerprint` where it had `signature`.
+- The chart settings sidecar is now `bari-chart/2` and uses `fingerprint` where it had `signature`. In it and in the package `manifest.json`, a selection limited to listed participants records `participantList` (how many) instead of the IDs.
 - MCP results return counts below the minimum cell size as `"<5"` and withhold `min` and `max` unless the server is started with `--show-extremes`.
 - **Backup** opens a short form (passphrase or no encryption) instead of saving at once.
 

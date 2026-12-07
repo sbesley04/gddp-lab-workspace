@@ -180,6 +180,15 @@ export function buildSnapshotCuration(project: Project, datasetVersionId: string
   return { datasetVersionId: s.datasetVersionId, metadataVersion: s.metadataVersion, variables: s.variables, flags: s.flags }
 }
 
+/**
+ * A metadata version later than the project's latest would describe curation that does not exist yet: a snapshot
+ * "as of" it would silently change meaning once more edits are made. Refuse it, as views, register and charts do.
+ */
+export function assertKnownMetadataVersion(project: Project, metadataVersion: number) {
+  if (!Number.isInteger(metadataVersion) || metadataVersion < 0 || metadataVersion > project.metadataVersion())
+    throw new Error(`Metadata version ${metadataVersion} is newer than this project (latest is ${project.metadataVersion()}). Reload the project and try again.`)
+}
+
 export function buildSnapshot(project: Project, datasetVersionId: string, asOfInput?: number): DatasetSnapshot {
   const db = project.db
   const dv = db.get<any>(
@@ -188,6 +197,7 @@ export function buildSnapshot(project: Project, datasetVersionId: string, asOfIn
   )
   if (!dv) throw new Error('Dataset version not found.')
   const asOf = asOfInput ?? project.metadataVersion()
+  assertKnownMetadataVersion(project, asOf)
   const revs = revisionsAsOf(project, datasetVersionId, asOf)
   const segments = segmentsOf(project, datasetVersionId, asOf)
 

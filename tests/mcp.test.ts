@@ -16,7 +16,7 @@ import { describe as describeStats, welchT } from '@core/analysis'
 import { emptyFilter } from '@core/types'
 import { createServer } from '../src/mcp/server'
 import { Workspace } from '../src/mcp/workspace'
-import { cohortCounts, correlate, describeVariable, qcOverview, savedViews, studyOverview, summarize } from '../src/mcp/tools'
+import { cohortCounts, correlate, correlationMatrix, describeVariable, principalComponents, qcOverview, savedViews, searchVariables, studyOverview, summarize } from '../src/mcp/tools'
 
 let root: string
 let writer: Project
@@ -285,3 +285,93 @@ describe('MCP server', () => {
     expect(log.every((e) => !('result' in e))).toBe(true)
   })
 })
+
+/**
+ * Seven participants at three visits. C is recorded only for SYN-01 and SYN-02 (six rows, two people); group "Rare" is
+ * those two people. Notes is free text, one sentence per row; Site is a genuine category with one rare value.
+ */
+function pooledCsv(): Uint8Array {
+  const lines = ['Subject_ID,Event Name,A,B,C,G,Site,Notes']
+  for (let i = 1; i <= 7; i++)
+    for (const [k, visit] of ['Baseline', 'Month 6', 'Month 12'].entries()) {
+      const id = `SYN-${String(i).padStart(2, '0')}`
+      const a = i * 3 + k * 1.7 + (i % 2) * 0.4
+      const c = i <= 2 ? String(a * 0.5 + k) : ''
+      lines.push(`${id},${visit},${a},${a * 0.8 + ((i + k) % 3)},${c},${i <= 2 ? 'Rare' : 'Common'},${i === 6 ? 'Annex' : 'North'},Synthetic remark number ${i * 10 + k} written at the visit desk`)
+    }
+  return new TextEncoder().encode(lines.join('\n') + '\n')
+}
+
+describe('MCP privacy guards', () => {
+  let dir: string
+  let p: Project
+  let w: Workspace
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'bari-mcp-guards-'))
+    p = Project.create(dir, 'MCP Guards')
+    importBytes(p, pooledCsv(), 'synthetic_pooled.csv')
+    w = Workspace.open(p.dir)
+  })
+  afterAll(() => {
+    w.close()
+    p.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('refuses to describe the participant identifier and visit columns', async () => {
+    const snap = buildSnapshot(writer, ws.version(1).id)
+    const idCol = snap.variables.find((v) => v.role === 'participant_id')!
+    const visitCol = snap.variables.find((v) => v.role === 'event')!
+    const r = await call('describe_variable', { datasetVersion: 1, variable: idCol.key })
+    expect(r.isError).toBe(true)
+    expect(r.text).toMatch(/participant identifier/)
+    expect(r.text).not.toMatch(/DEMO-\d+/)
+    expect(() => describeVariable(w, { variable: 'Subject_ID' })).toThrow(/participant identifier/)
+    expect(() => describeVariable(ws, { datasetVersion: 1, variable: visitCol.key })).toThrow(/visit/)
+  })
+
+  it('counts free text instead of echoing it, and reports only common category labels', () => {
+    const notes = describeVariable(w, { variable: 'Notes' })
+    const text = JSON.stringify(notes)
+    expect(text).not.toMatch(/Synthetic remark/)
+    expect(notes.byVisit.every((b) => b && b.categories === undefined && b.textCodes === undefined)).toBe(true)
+    expect(notes.warnings.join(' ')).toMatch(/free text/)
+    const site = describeVariable(w, { variable: 'Site' })
+    const cats = site.byVisit[0]!.categories as Record<string, unknown>
+    expect(Object.keys(cats)).toContain('North')
+    expect(JSON.stringify(site)).not.toContain('Annex') // held by one participant
+    expect(Object.keys(cats)).toContain('(other values, counted only)')
+    // A short code in a numeric column is still reported.
+    expect(describeVariable(ws, { datasetVersion: 1, variable: 'CXCL10' }).byVisit[0]!.textCodes).toEqual({ QNS: '<5' })
+  })
+
+  it('passes every per-column count in search_variables through the minimum cell size', () => {
+    const valuesOf = (wk: Workspace, key: string, datasetVersion?: number) => (searchVariables(wk, { query: key, datasetVersion }).variables.find((v) => v.header === key) as { values: Record<string, number | string> }).values
+    // CXCL10 in the demo workbook has a single text code (QNS): 1 is suppressed.
+    expect(valuesOf(ws, 'CXCL10', 1).text).toBe('<5')
+    // C has six numeric values; with a cell size of 7 that count is suppressed too, and zero stays zero.
+    const strict = new Workspace(w.project, { mode: 'aggregate', minCellSize: 7, showExtremes: false })
+    expect(valuesOf(strict, 'C')).toMatchObject({ number: '<7', missing: 15, censored: 0 })
+    const open = new Workspace(w.project, { mode: 'aggregate', minCellSize: 1, showExtremes: false })
+    expect(valuesOf(open, 'C').number).toBe(6)
+  })
+
+  it('suppresses matrix coefficients and PCA group means on distinct participants, not rows', () => {
+    const m = correlationMatrix(w, { variables: ['A', 'B', 'C'] })
+    // A–C has six complete pairs from two people: suppressed.
+    expect(m.r[0][2]).toBeNull()
+    expect(m.r[0][1]).not.toBeNull()
+    expect(m.strongestPairs.every((s) => s.a !== 'C' && s.b !== 'C')).toBe(true)
+    expect(m.warnings.join(' ')).toMatch(/distinct participants/)
+    const open = new Workspace(w.project, { mode: 'aggregate', minCellSize: 1, showExtremes: false })
+    expect(correlationMatrix(open, { variables: ['A', 'B', 'C'] }).r[0][2]).not.toBeNull()
+    expect(m.strongestPairs[0].n).toBe(21)
+    const p2 = principalComponents(w, { variables: ['A', 'B'], groupBy: 'G', components: 1 })
+    const groups = (p2 as { groupMeanScores?: unknown }).groupMeanScores as { group: string; n: number | string; meanScores: unknown }[]
+    const rare = groups.find((g) => g.group === 'Rare')!
+    expect(rare.meanScores).toBe('suppressed')
+    expect(rare.n).toBe(6) // six rows, but two people
+    expect(groups.find((g) => g.group === 'Common')!.meanScores).not.toBe('suppressed')
+  })
+})
+

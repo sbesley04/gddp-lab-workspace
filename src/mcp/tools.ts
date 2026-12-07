@@ -23,7 +23,7 @@ import {
   type Descriptive,
   type Interval
 } from '@core/analysis'
-import { correlationFromSelection } from '@core/matrix'
+import { correlationFromSelection, numericGrid } from '@core/matrix'
 import { independenceMessage, repeatInfo } from '@core/independence'
 import { gapSuggestion, pcaPlot } from '@core/pca'
 import { buildTransform, TRANSFORM_FN, transformParams, type TransformId } from '@core/transforms'
@@ -445,7 +445,7 @@ export function searchVariables(ws: Workspace, input: { query?: string; group?: 
       group: v.meta.area.value,
       unit: v.meta.unit.value,
       aliases: v.aliases.length ? v.aliases.map((a) => a.text) : undefined,
-      values: v.counts,
+      values: counts(ws, v.counts),
       quasiIdentifier: v.quasiIdentifier || undefined,
       covariate: v.covariate || undefined,
       unknownMetadata: META_FIELDS.filter((f) => v.meta[f].status === 'unknown' && f !== 'displayLabel')
@@ -453,7 +453,12 @@ export function searchVariables(ws: Workspace, input: { query?: string; group?: 
   }
 }
 
-function textCodes(ws: Workspace, values: CellValue[], rows: number[]) {
+/**
+ * Censored values and text codes of one variable. Short codes such as "QNS" in a numeric column are reported;
+ * any other text is only counted. A text (categorical) column has no "codes": all its text is counted here, and its
+ * values are reported, if at all, through `categoryCounts`.
+ */
+function textCodes(ws: Workspace, values: CellValue[], rows: number[], allowCodes: boolean) {
   const censored = new Map<string, number>()
   const text = new Map<string, number>()
   for (const r of rows) {
@@ -461,6 +466,7 @@ function textCodes(ws: Workspace, values: CellValue[], rows: number[]) {
     if (v.k === 'censored') censored.set(v.raw.trim(), (censored.get(v.raw.trim()) ?? 0) + 1)
     else if (v.k === 'text') text.set(v.raw.trim(), (text.get(v.raw.trim()) ?? 0) + 1)
   }
+  if (!allowCodes) return { censoredValues: counts(ws, Object.fromEntries(censored)), otherTextValues: text.size ? count(ws, text.size) : undefined }
   // Short codes such as "QNS" are reported; free text could identify someone and is only counted.
   const codes = [...text.entries()].filter(([t]) => t.length <= 12)
   return {
@@ -470,11 +476,48 @@ function textCodes(ws: Workspace, values: CellValue[], rows: number[]) {
   }
 }
 
+/** Most distinct labels, and the longest label, a text column may have for its values to be reported as categories. */
+const MAX_CATEGORIES = 20
+const MAX_CATEGORY_LABEL = 40
+const OTHER_CATEGORY = '(other values, counted only)'
+
+/**
+ * Category labels a text column may report over the selection, or null when the column looks like free text.
+ * A column is treated as free text when it has more than MAX_CATEGORIES distinct values or any value longer than
+ * MAX_CATEGORY_LABEL characters. In a genuine category column, a label held by fewer than the minimum cell size of
+ * participants is merged into OTHER_CATEGORY: its text alone would say something about those few people.
+ */
+function reportableCategories(ws: Workspace, sel: SelectionResult, snap: DatasetSnapshot, varIndex: number): Set<string> | null {
+  const people = new Map<string, Set<string>>()
+  for (const row of sel.rows) {
+    const cat = categoryLabel(sel, row, varIndex)
+    if (isSpecialGroup(cat)) continue
+    const s = people.get(cat) ?? new Set<string>()
+    s.add(snap.rows[row].participantId)
+    people.set(cat, s)
+  }
+  if (people.size > MAX_CATEGORIES || [...people.keys()].some((c) => c.length > MAX_CATEGORY_LABEL)) return null
+  return new Set([...people.entries()].filter(([, s]) => s.size >= ws.policy.minCellSize).map(([c]) => c))
+}
+
+function categoryCounts(ws: Workspace, labels: string[]): Record<string, number | string> {
+  const n = new Map<string, number>()
+  for (const l of labels) n.set(l, (n.get(l) ?? 0) + 1)
+  return Object.fromEntries(orderedCategories(n.keys()).map((c) => [c, count(ws, n.get(c)!)]))
+}
+
 export function describeVariable(ws: Workspace, input: SelectionInput & { variable: string }) {
   const r = resolveSelection(ws, input)
   const v = resolveVariable(r.snap, input.variable)
+  // The identifier column's values are participant IDs and the visit column's are visit names (already listed by
+  // get_study_overview); neither is described.
+  requireRole(v, 'a variable to describe')
   const { snap, sel } = r
   const warnings = [...r.warnings]
+  const asCategories = v.kind === 'categorical' || v.kind === 'mixed'
+  const reportable = asCategories ? reportableCategories(ws, sel, snap, v.index) : null
+  if (asCategories && reportable === null)
+    warnings.push(`${v.header} looks like free text (more than ${MAX_CATEGORIES} distinct values, or values longer than ${MAX_CATEGORY_LABEL} characters), so its values are counted, not shown.`)
   const meta = Object.fromEntries(META_FIELDS.map((f) => [f, { value: v.meta[f].value, status: v.meta[f].status, source: v.meta[f].provenance }]))
   const segments = segmentsOf(ws.project, snap.datasetVersionId, snap.metadataVersion)
   const seg = segments.find((s) => s.index === v.groupSegment)
@@ -490,12 +533,16 @@ export function describeVariable(ws: Workspace, input: SelectionInput & { variab
         visit: vis.name,
         participants: count(ws, people),
         counts: counts(ws, { ...c }),
-        ...textCodes(ws, snap.values[v.index], rows),
+        ...textCodes(ws, snap.values[v.index], rows, v.kind !== 'categorical'),
         summary: v.role === 'measure' && v.kind !== 'categorical' && nums.length >= Math.max(3, ws.policy.minCellSize) ? descriptive(ws, describe(nums), v.quasiIdentifier) : undefined,
         categories:
-          v.kind === 'categorical' || (v.kind === 'mixed' && nums.length === 0)
-            ? Object.fromEntries(
-                orderedCategories(rows.map((row) => categoryLabel(sub, row, v.index))).map((cat) => [cat, count(ws, rows.filter((row) => categoryLabel(sub, row, v.index) === cat).length)])
+          (v.kind === 'categorical' || (v.kind === 'mixed' && nums.length === 0)) && reportable
+            ? categoryCounts(
+                ws,
+                rows.map((row) => {
+                  const cat = categoryLabel(sub, row, v.index)
+                  return isSpecialGroup(cat) || reportable.has(cat) ? cat : OTHER_CATEGORY
+                })
               )
             : undefined
       }
@@ -735,12 +782,25 @@ export function correlationMatrix(ws: Workspace, input: SelectionInput & { varia
   repeatedWarning(r, r.sel.rows, warnings)
   const m = correlationFromSelection(r.sel, vars, input.method ?? 'spearman')
   const min = Math.max(3, ws.policy.minCellSize)
-  const rr = m.r.map((row, i) => row.map((x, j) => (m.n[i][j] < min ? null : sig(x, 3))))
-  const top: { a: string; b: string; r: number; n: number }[] = []
-  for (let i = 0; i < vars.length; i++) for (let j = i + 1; j < vars.length; j++) if (rr[i][j] !== null) top.push({ a: vars[i].key, b: vars[j].key, r: rr[i][j]!, n: m.n[i][j] })
+  // With pooled visits, several pairs can come from one person: suppress on distinct participants as well as pairs.
+  const grid = numericGrid(r.sel, vars)
+  const pid = grid.rows.map((row) => r.snap.rows[row].participantId)
+  const people: number[][] = vars.map((_, i) =>
+    vars.map((_, j) => {
+      const s = new Set<string>()
+      grid.values.forEach((vals, k) => {
+        if (vals[i] !== null && vals[j] !== null) s.add(pid[k])
+      })
+      return s.size
+    })
+  )
+  const tooFew = (i: number, j: number) => m.n[i][j] < min || people[i][j] < ws.policy.minCellSize
+  const rr = m.r.map((row, i) => row.map((x, j) => (tooFew(i, j) ? null : sig(x, 3))))
+  const top: { a: string; b: string; r: number; n: number | string }[] = []
+  for (let i = 0; i < vars.length; i++) for (let j = i + 1; j < vars.length; j++) if (rr[i][j] !== null) top.push({ a: vars[i].key, b: vars[j].key, r: rr[i][j]!, n: count(ws, m.n[i][j]) })
   top.sort((a, b) => Math.abs(b.r) - Math.abs(a.r))
-  const suppressed = m.n.flat().filter((n) => n < min).length
-  if (suppressed) warnings.push(`Coefficients with fewer than ${min} complete pairs are shown as null.`)
+  const suppressed = vars.some((_, i) => vars.some((_, j) => tooFew(i, j)))
+  if (suppressed) warnings.push(`Coefficients with fewer than ${min} complete pairs or fewer than ${ws.policy.minCellSize} distinct participants are shown as null.`)
   return {
     exploratory: 'Descriptive coefficients without p-values. With many pairs, some strong coefficients are expected by chance.',
     method: m.method,
@@ -784,9 +844,10 @@ export function principalComponents(ws: Workspace, input: SelectionInput & { var
     const idx = new Map(pin.rows.map((row, i) => [row, i]))
     groupMeans = grs.map((gr) => {
       const n = gr.rows.length
-      if (n < ws.policy.minCellSize) return { group: gr.label, n: count(ws, n), meanScores: 'suppressed' }
+      // Rows from pooled visits can be few people: suppress on distinct participants too.
+      if (n < ws.policy.minCellSize || small(ws, participantsOfRows(r.snap, gr.rows))) return { group: gr.label, n: count(ws, n), meanScores: 'suppressed' }
       const means = Array.from({ length: k }, (_, c) => sig(gr.rows.reduce((s, row) => s + result.scores[idx.get(row)!][c], 0) / n, 3))
-      return { group: gr.label, n, meanScores: Object.fromEntries(means.map((m, c) => [`PC${c + 1}`, m])) }
+      return { group: gr.label, n: count(ws, n), meanScores: Object.fromEntries(means.map((m, c) => [`PC${c + 1}`, m])) }
     })
   }
   return {

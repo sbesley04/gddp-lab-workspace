@@ -30,6 +30,20 @@ export class ProjectLockedError extends Error {
   }
 }
 
+/**
+ * What to tell the researcher when a project is locked. The app removes a leftover lock by itself only when it was
+ * made on this computer by a process that has ended; a lock from another computer, or one whose process number has
+ * been reused since, stays until someone removes it.
+ */
+export function lockedMessage(e: ProjectLockedError): string {
+  return (
+    `${e.message} If nobody has it open (for example the app crashed or the computer restarted), the lock was left behind. ` +
+    'The app removes a leftover lock by itself only when it was made on this computer and that session has ended; a lock made on another computer, or one whose process number has since been reused, stays. ' +
+    'To recover: make sure the project is not open in any copy of the app, on any computer, then delete the file named ".lock" inside the project folder and open the project again. ' +
+    'Deleting it while the project is still open elsewhere can damage the project.'
+  )
+}
+
 /** Heuristic: folders managed by sync clients or network volumes are unsafe for a live SQLite database. */
 export function syncFolderWarning(path: string): string | null {
   const p = resolve(path)

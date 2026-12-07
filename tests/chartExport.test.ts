@@ -10,6 +10,7 @@ import { buildSnapshot } from '../src/main/snapshot'
 import { CHART_SETTINGS_SCHEMA, chartRecord, writeChartFiles } from '../src/main/exportService'
 import { APP_VERSION } from '../src/main/version'
 import { buildProvenance, shortFingerprint } from '@core/provenance'
+import { specForFiles } from '@core/contextExport'
 import { computeSelection } from '@core/selection'
 import { emptyFilter, type ChartConfig, type SelectionSpec } from '@core/types'
 
@@ -56,7 +57,7 @@ describe('writeChartFiles', () => {
     expect(r.fingerprint).toMatch(/^[0-9a-f]{64}$/)
     expect(readFileSync(join(dir, 'IL6.analysis-log.R'), 'utf8')).toBe(expected.text)
     const settings = JSON.parse(readFileSync(join(dir, 'IL6.chart.json'), 'utf8'))
-    expect(settings).toMatchObject({ schema: CHART_SETTINGS_SCHEMA, fingerprint: expected.fingerprint, selection: spec, dataset: { versionNumber: 1, metadataVersion: snap.metadataVersion } })
+    expect(settings).toMatchObject({ schema: CHART_SETTINGS_SCHEMA, fingerprint: expected.fingerprint, selection: specForFiles(spec), dataset: { versionNumber: 1, metadataVersion: snap.metadataVersion } })
     expect(settings.steps.map((s: { fingerprint: string }) => s.fingerprint)).toEqual(expected.steps.map((s) => s.fingerprint))
     expect(settings.chart.style).toBeTruthy() // defaults filled in, so the look can be reproduced
     expect(JSON.stringify(settings)).not.toMatch(/DEMO-\d\d/)

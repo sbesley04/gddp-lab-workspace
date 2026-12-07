@@ -14,6 +14,8 @@ export interface ConfirmOptions {
 export interface PendingConfirm extends ConfirmOptions {
   id: number
   resolve: (ok: boolean) => void
+  /** What had keyboard focus when the request was made; focus goes back there when it is answered. */
+  returnFocus: Element | null
 }
 
 let seq = 0
@@ -26,7 +28,7 @@ export const confirmQueue = createStore<{ queue: PendingConfirm[] }>(() => ({ qu
  * Escape or closing. Requests made while one is showing wait their turn.
  */
 export function confirmDialog(opts: ConfirmOptions): Promise<boolean> {
-  return new Promise((resolve) => confirmQueue.setState((s) => ({ queue: [...s.queue, { ...opts, id: ++seq, resolve }] })))
+  return new Promise((resolve) => confirmQueue.setState((s) => ({ queue: [...s.queue, { ...opts, id: ++seq, resolve, returnFocus: typeof document === 'undefined' ? null : document.activeElement }] })))
 }
 
 /**

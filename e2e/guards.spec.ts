@@ -153,11 +153,15 @@ test('a metadata draft is not carried into another dataset version', async () =>
   // "Open v1" for an already-imported file is navigation too: it asks, and declining keeps v2 and the draft.
   await page.getByRole('button', { name: 'Import workbook' }).click()
   await page.getByRole('button', { name: /Choose file/ }).click()
-  await page.getByRole('button', { name: 'Open v1' }).click()
+  const openV1 = page.getByRole('button', { name: 'Open v1' })
+  await openV1.focus()
+  await page.keyboard.press('Enter')
   await expect(discard).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(discard).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Import a workbook' })).toBeVisible()
+  // Focus returns to the button that opened the question, inside the wizard, not to the page body.
+  await expect(openV1).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(page.getByRole('heading', { name: 'Import a workbook' })).toHaveCount(0)
   await expect(switcher).toContainText('v2')

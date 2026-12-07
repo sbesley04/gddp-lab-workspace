@@ -6,6 +6,24 @@ import { confirmQueue, settleConfirm } from '../lib/confirmQueue'
 
 export { confirmDialog, type ConfirmOptions } from '../lib/confirmQueue'
 
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+/**
+ * After an answer, focus goes back to what had it before the dialog opened. If that element is gone (the answer
+ * removed it, e.g. a deleted card), focus goes to the first control of the topmost dialog still open, so it never
+ * falls to the page body behind a modal. Nothing is moved while another confirm request is about to show.
+ */
+function restoreFocus(target: Element | null) {
+  if (confirmQueue.getState().queue.length > 0) return
+  if (target instanceof HTMLElement && target.isConnected && target !== document.body && !target.closest('[inert]')) {
+    target.focus()
+    if (document.activeElement === target) return
+  }
+  const dialogs = [...document.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"]')]
+  const top = dialogs[dialogs.length - 1]
+  top?.querySelector<HTMLElement>(FOCUSABLE)?.focus()
+}
+
 /** Mounted once in App. role="alertdialog"; focus is trapped, Escape cancels, and Cancel has the initial focus. */
 export function ConfirmHost() {
   const current = useZustand(confirmQueue, (s) => s.queue[0])
@@ -26,6 +44,7 @@ export function ConfirmHost() {
   }, [currentId])
   if (!current) return null
   const id = current.id
+  const returnFocus = current.returnFocus
   // The second click of a double click (detail 2+) is never an answer: after the first click answered the previous
   // request, it would otherwise land on the next request's button in the same place. Keyboard presses have detail 0.
   const press = (e: React.MouseEvent, ok: boolean) => {
@@ -44,6 +63,10 @@ export function ConfirmHost() {
           onOpenAutoFocus={(e) => {
             e.preventDefault()
             cancelRef.current?.focus()
+          }}
+          onCloseAutoFocus={(e) => {
+            e.preventDefault()
+            restoreFocus(returnFocus)
           }}
           // An alert dialog is answered with a button, never dismissed by a stray click outside it.
           onPointerDownOutside={(e) => e.preventDefault()}

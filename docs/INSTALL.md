@@ -11,7 +11,7 @@ Open the **lab download page** on the lab server (ask the lab's data manager for
 | Any Mac, Apple Silicon or Intel, macOS 13 Ventura or newer | `BARI-CNS-Research-Workspace-<version>-mac.dmg` |
 | Windows 10 or 11, 64-bit | `BARI-CNS-Research-Workspace-<version>-windows-setup.exe` |
 
-Version 0.3.1 still has two Mac files. If you need it: Apple menu → **About This Mac**. "Chip: Apple M…" means **apple-silicon**, "Processor: Intel" means **intel**.
+Versions up to 0.3.1 have two Mac files; 0.4.0 and later have one. If you need it: Apple menu → **About This Mac**. "Chip: Apple M…" means **apple-silicon**, "Processor: Intel" means **intel**.
 
 ## 2. Install on a Mac
 

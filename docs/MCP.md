@@ -76,7 +76,7 @@ npx @modelcontextprotocol/inspector node out/mcp/server.js --project "/path/to/M
 
 Options: `--project <dir>` (or the `BARI_PROJECT` environment variable), `--min-cell-size <n>` (default 5), `--min-summary-n <n>` (fewest values for a distribution summary; default max(10, 2 × min cell size)), `--show-extremes` (return minimum and maximum for variables that are not quasi-identifiers), `--withhold-free-text`, `--no-access-log`.
 
-After an app update that changes the project database, the server refuses the project until the app has opened it once. Projects last opened in the 0.3.1 installer use an older schema, which only a current build can upgrade; after that, 0.3.1 can no longer open them.
+After an app update that changes the project database, the server refuses the project until the app has opened it once. Projects last opened in the 0.3.1 installer use an older schema, which only 0.4.0 or newer can upgrade; after that, 0.3.1 can no longer open them.
 
 ## What the assistant gets
 

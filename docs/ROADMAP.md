@@ -12,7 +12,7 @@ This list is not in priority order. [STRATEGY.md](STRATEGY.md) sets the order an
    - Each would be validated against statistician-provided reference cases before release.
    - They would be a separate module next to `src/core/stats.ts`, fed by the same `computeSelection` output.
    - Covariate adjustment, paired tests and PERMANOVA belong here. Covariate tags and PCA already exist, as exploratory tools only.
-3. **REDCap.** Done for files (unreleased): record exports import as CSV, a data dictionary import fills in tentative metadata, and two dataset versions can be compared. Still to do: repeating instruments, source reconciliation, and API import, which would be an explicit opt-in because the app is otherwise offline.
+3. **REDCap.** Done for files (0.4.0): record exports import as CSV, a data dictionary import fills in tentative metadata, and two dataset versions can be compared. Still to do: repeating instruments, source reconciliation, and API import, which would be an explicit opt-in because the app is otherwise offline.
 4. **Optional AI assistance with the user's own key.** Implement `AnalysisAssistantProvider` (`src/core/assistant.ts`) with:
    - explicit provider and key setup;
    - keys stored in the OS keychain;
@@ -26,7 +26,7 @@ This list is not in priority order. [STRATEGY.md](STRATEGY.md) sets the order an
    - Proposed matches are reviewable suggestions that link to their evidence and dataset version.
    - Human, animal and cell-study evidence are kept distinct.
    - No unattended hypothesis searching.
-6. **Agent-readable interface (MCP).** A first version exists (unreleased): a read-only stdio server that returns aggregate results with small-cell suppression and an access log ([MCP.md](MCP.md)). Still to do:
+6. **Agent-readable interface (MCP).** A first version exists (source only, not in the installers): a read-only stdio server that returns aggregate results with small-cell suppression and an access log ([MCP.md](MCP.md)). Still to do:
    - an IRB/DUA decision before it is used with a real project;
    - an optional pseudonymous row-level mode;
    - writing saved views back to the app, which needs the project lock and an explicit user step;

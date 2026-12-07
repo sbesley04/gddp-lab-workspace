@@ -5,18 +5,19 @@
 | 0.1.0 | 2026-10-22 | First release; macOS installers smoke-tested |
 | 0.2.0 | 2026-10-23 | On-demand statistics, chart styling, Compare boards |
 | 0.3.0 | 2026-10-25 | UI rework, first-run tour, virtualised wide tables |
-| 0.3.1 | 2026-10-26 | Windows folder-removal fix; **current installers** |
-| Unreleased | 2026-11-03 | Analysis log, chart downloads, covariates, transforms, histogram, correlation matrix, heatmap, PCA |
-| Unreleased | 2026-11-05 | Read-only MCP server for AI assistants |
-| Unreleased | 2026-11-09 | Square-root and Box-Cox transforms, PCA biplot |
-| Unreleased | 2026-11-10 | One Mac installer, fixed file names, lab-server download folder, installers tested as downloaded |
-| Unreleased | 2026-11-19 | Statistical guardrails: independence guard, censoring visibility, analysis register, neutral p-values, R check |
-| Unreleased | 2026-11-19 | Integrity: hash chain over the audit log, revisions and register with a verify command; full curation audit; MCP small-count and extreme-value suppression |
-| Unreleased | 2026-11-19 | Full fingerprints; chart sidecars rebuilt by the main process; encrypted backups; error boundary; threat model |
-| Unreleased | 2026-11-19 | Dataset-version comparison; keyboard access to table values; automated accessibility check |
-| Unreleased | 2026-11-19 | REDCap data dictionary import |
-| Unreleased | 2026-11-19 | Faster reload after curation edits on large datasets |
-| Unreleased | 2026-11-19 | Packaged build checked; `--self-test` and `--verify-project` no longer hang while the app is open |
+| 0.3.1 | 2026-10-26 | Windows folder-removal fix |
+| 0.4.0 | 2026-11-03 | Analysis log, chart downloads, covariates, transforms, histogram, correlation matrix, heatmap, PCA |
+| 0.4.0 | 2026-11-05 | Read-only MCP server for AI assistants |
+| 0.4.0 | 2026-11-09 | Square-root and Box-Cox transforms, PCA biplot |
+| 0.4.0 | 2026-11-10 | One Mac installer, fixed file names, lab-server download folder, installers tested as downloaded |
+| 0.4.0 | 2026-11-19 | Statistical guardrails: independence guard, censoring visibility, analysis register, neutral p-values, R check |
+| 0.4.0 | 2026-11-19 | Integrity: hash chain over the audit log, revisions and register with a verify command; full curation audit; MCP small-count and extreme-value suppression |
+| 0.4.0 | 2026-11-19 | Full fingerprints; chart sidecars rebuilt by the main process; encrypted backups; error boundary; threat model |
+| 0.4.0 | 2026-11-19 | Dataset-version comparison; keyboard access to table values; automated accessibility check |
+| 0.4.0 | 2026-11-19 | REDCap data dictionary import |
+| 0.4.0 | 2026-11-19 | Faster reload after curation edits on large datasets |
+| 0.4.0 | 2026-11-19 | Packaged build checked; `--self-test` and `--verify-project` no longer hang while the app is open |
+| 0.4.0 | 2026-12-07 | Released with everything above, plus stricter MCP disclosure control, a bug sweep and navigation guards; **current installers** |
 
 ## Current test inventory
 
@@ -39,7 +40,7 @@ Verified on 2026-10-22 on macOS 26.5 (Apple Silicon), Node 24.14, Electron 44.9.
 | 4 | Filters, missing vs zero, numeric-looking IDs, ambiguous headers, duplicate keys, censored values, invalid log, no matching data | **Pass** | `tests/selection.test.ts`, `tests/importer.test.ts`, `tests/values.test.ts`, `tests/workflow.test.ts` on synthetic fixtures |
 | 5 | Descriptive calculations against independent small fixtures | **Pass** | `tests/stats.test.ts`: hand-computed expected values, explained inline |
 | 6 | Save a view, restart, reproduce against the same dataset version | **Pass** | Unit test (close and reopen the project, with curation made after the save) and E2E (relaunch the app, open as saved, same cohort) |
-| 7 | Export and inspect a context package | **Pass** | Unit and E2E tests unzip the package and check the six files (eight in unreleased builds), SHA-256 checksums, pseudonymous keys, absence of source IDs, paths and comment authors, quasi-identifier blocking, and the baseline-only statement |
+| 7 | Export and inspect a context package | **Pass** | Unit and E2E tests unzip the package and check the six files (eight from 0.4.0 builds), SHA-256 checksums, pseudonymous keys, absence of source IDs, paths and comment authors, quasi-identifier blocking, and the baseline-only statement |
 | 8 | Backup and restore without changing observations | **Pass** | Content hash equal after restore; a damaged backup is rejected and leaves nothing behind (unit, E2E, reference) |
 | 9 | Core workflow without internet or API credentials | **Pass, with a caveat** | E2E asserts that no non-local request was attempted during the whole workflow. All requests are blocked by policy, and no credentials exist anywhere. The test machine itself was online. |
 | 10 | Package and smoke-test on Windows and macOS | **macOS: pass. Windows: built, untested at 0.1.0** (since passed in CI; see 0.3.1) | macOS arm64 and x64 DMGs were mounted, the app copied out and `--self-test` run (import, view reproduce, export checksums, backup/restore, UI load). x64 ran under Rosetta. The Windows NSIS installer was cross-built but never run. All builds are unsigned. Signing steps are in [SIGNING.md](SIGNING.md). |
@@ -79,9 +80,9 @@ All builds are unsigned (macOS ad-hoc signature valid; Gatekeeper rejects as exp
 
 GitHub Actions run 40348578383 on `windows-latest`: type check, all 72 unit tests and the packaged `--self-test` passed (create project, import, saved-view reproduction, export checksums, backup/restore, UI load, temporary-file removal). The same run passed on macOS. This found and fixed a Windows-only bug: folders containing the read-only source snapshot could not be deleted (affecting re-opening the synthetic demo and failed-restore cleanup). Still untested: running the NSIS install wizard by hand on Windows 10/11.
 
-The 0.3.1 installers were rebuilt with this fix. They contain none of the unreleased work below.
+The 0.3.1 installers were rebuilt with this fix. They contain none of the 0.4.0 work below.
 
-## Unreleased: analysis and charts (2026-11-03)
+## 0.4.0: analysis and charts (2026-11-03)
 
 From the lab meeting notes (R command history, edit signatures, PCA, covariates, more visualisation options, saving charts).
 
@@ -104,7 +105,7 @@ Packaged build (macOS arm64, `--dir`, unsigned): `--self-test` passes all steps,
 
 Not done: visit-trajectory charts (the reference data has one visit); violin plots; shape-by and facet-by (shapes already mean QC flags); covariate adjustment; PERMANOVA.
 
-## Unreleased: MCP server (2026-11-05)
+## 0.4.0: MCP server (2026-11-05)
 
 | Feature | Verification |
 | --- | --- |
@@ -114,7 +115,7 @@ Not done: visit-trajectory charts (the reference data has one visit); violin plo
 
 Not done: it has not been run against the real project. Whether aggregate results may be sent to an AI provider is a decision for the lab's IRB and data use agreements. No row-level mode, and it cannot write saved views back.
 
-## Unreleased: transforms and biplot (2026-11-09)
+## 0.4.0: transforms and biplot (2026-11-09)
 
 Requested at the Nov 5 data analysis review.
 
@@ -128,7 +129,7 @@ Fixed during this work: the direct Box-Cox formula loses precision at large |λ|
 
 Not done: label collision handling for arrows that point the same way; inverse-normal transform (judged unsuitable at the review); 3D PCA.
 
-## Unreleased: statistical guardrails (2026-11-19)
+## 0.4.0: statistical guardrails (2026-11-19)
 
 Phase 1 of [STRATEGY.md](STRATEGY.md), plus two hygiene items from Phase 0.
 
@@ -145,7 +146,7 @@ Phase 1 of [STRATEGY.md](STRATEGY.md), plus two hygiene items from Phase 0.
 
 Not done: the MCP server warns about repeated visits but does not refuse; analyses run through the MCP server are not in the register; the censoring threshold awaits a statistician (STRATEGY Q4); no censoring-aware estimates; no paired tests. The packaged build and `npm run test:reference` were not re-run for this work.
 
-## Unreleased: integrity and MCP privacy (2026-11-19)
+## 0.4.0: integrity and MCP privacy (2026-11-19)
 
 The first part of Phase 2 of [STRATEGY.md](STRATEGY.md).
 
@@ -163,7 +164,7 @@ The first part of Phase 2 of [STRATEGY.md](STRATEGY.md).
 
 Not done: the chain has no secret key, so it does not prove who wrote a record, and a consistent rewrite is caught only by an anchor. The MCP server has no defence against differencing and passes free text through. The packaged build was not re-run for this work.
 
-## Unreleased: fingerprints, chart export and encrypted backups (2026-11-19)
+## 0.4.0: fingerprints, chart export and encrypted backups (2026-11-19)
 
 More of Phase 2 of [STRATEGY.md](STRATEGY.md).
 
@@ -181,7 +182,7 @@ More of Phase 2 of [STRATEGY.md](STRATEGY.md).
 
 Not done: project folders are not encrypted by the app. The passphrase has no strength check beyond 8 characters and no recovery. The drawn chart image is not verified beyond its footer. Installers are unsigned. The packaged build was not re-run for this work.
 
-## Unreleased: version comparison and accessibility (2026-11-19)
+## 0.4.0: version comparison and accessibility (2026-11-19)
 
 | Feature | Verification |
 | --- | --- |
@@ -194,7 +195,7 @@ Not done: project folders are not encrypted by the app. The passphrase has no st
 
 Not done: colour contrast (the translucent backgrounds make it hard to compute), reading order, and testing with a real screen reader. Charts are drawn as SVG with a text label but their points are not reachable from the keyboard; the table beside each chart is the accessible route to the same values. The comparison does not detect renamed columns or renamed participants.
 
-## Unreleased: REDCap files (2026-11-19)
+## 0.4.0: REDCap files (2026-11-19)
 
 | Feature | Verification |
 | --- | --- |
@@ -204,7 +205,7 @@ Not done: colour contrast (the translucent backgrounds make it hard to compute),
 
 Not done: repeating instruments and repeating events (rows that share a participant and event are refused as duplicates; export one instrument at a time); the REDCap API; branching logic and required-field rules are ignored; a real REDCap export has not been tried, only a synthetic file written from REDCap's documented format.
 
-## Unreleased: faster reload after curation (2026-11-19)
+## 0.4.0: faster reload after curation (2026-11-19)
 
 The performance budget showed that rebuilding the dataset after each curation edit cost as much as loading it the first time.
 
@@ -216,7 +217,7 @@ The performance budget showed that rebuilding the dataset after each curation ed
 
 Not done: the first load of a large dataset (about 3 s and 50 MB) is unchanged, drawing is not measured, and no computation has moved off the window's thread.
 
-## Unreleased: downloads and the lab server (2026-11-10)
+## 0.4.0: downloads and the lab server (2026-11-10)
 
 Preparing to host the repository and the installers on the lab NAS ([LAB_SERVER.md](LAB_SERVER.md)), and removing the steps where downloads went wrong.
 
@@ -230,7 +231,7 @@ Preparing to host the repository and the installers on the lab NAS ([LAB_SERVER.
 | Install instructions: **Open Anyway** in Privacy & Security | "Right-click → Open" no longer works on macOS 15 | Docs and download page |
 | Locked-project message explains the hidden `.lock` file when the lock comes from another computer | A project folder copied from another computer (e.g. off the NAS) could never be opened, with no hint why | `tests/workflow.test.ts` |
 | Network-folder warning also recognises Windows paths (`\\server\share`, `iCloudDrive`) | Projects on the NAS must not be opened live | `tests/workflow.test.ts` |
-## Unreleased: packaged build check (2026-11-19)
+## 0.4.0: packaged build check (2026-11-19)
 
 Earlier sections on this page say the packaged build was not re-run. That was wrong for CI and is now also checked by hand.
 
@@ -244,10 +245,26 @@ Earlier sections on this page say the packaged build was not re-run. That was wr
 
 Not done: the leftover temporary profile (a few hundred kilobytes, no project data) is not always removed when the command exits, because Chromium is still writing as it closes; profiles older than ten minutes are cleared on the next run. Installers (DMG, NSIS) were not built, and `npm run test:reference` (the real-workbook check) was not run.
 
+## 0.4.0 installers (2026-12-07)
+
+Every open pull request (2, 9, 10, 11, 12 and 13) was merged into `main` before the tag. On the merged source, `npm run typecheck` was clean, `npm test` passed 287 of 287 and `npm run e2e` passed 19 of 19.
+
+GitHub Actions could not start runs for the repository that day: two runs ended in "startup failure" without creating a job, and an earlier macOS job waited 15 minutes for a runner and was cancelled. The workflow files were the ones that passed on pull request 2. So the installers were built and checked on a Mac (Apple Silicon) instead of in CI.
+
+| Check | Result |
+| --- | --- |
+| `npm run dist:mac`: DMG mounted, app copied out as a researcher would | `lipo` shows x86_64 and arm64; version 0.4.0; `codesign --verify --deep` passes (ad-hoc, unsigned) |
+| `tools/check-fuses.mjs` on the Mac app and on the Windows app (`win-unpacked`) | Every fuse as required on both |
+| `--self-test` on the copied Mac app, natively | 11 of 11 steps |
+| `--self-test` on the copied Mac app under Rosetta (`arch -x86_64`) | 11 of 11 steps |
+| Windows setup (`electron-builder --win`, built on macOS) | Built. **Not run**: no Windows machine, and CI could not start. Run its self-test when CI is back, or on a Windows PC, before relying on it |
+
+Not done: no physical Intel Mac; the Windows install wizard has not been clicked through by hand; `npm run test:reference` (the real-workbook check) was not run.
+
 ## Remaining work
 
 1. Run the NSIS install wizard by hand on Windows 10/11, then import, save, export and reopen through the UI. CI already runs the unit tests and the packaged `--self-test` on Windows.
-2. Build and smoke-test installers that include the unreleased work, publish them to the lab server ([LAB_SERVER.md](LAB_SERVER.md)) and tag a release.
+2. Publish the 0.4.0 installers to the lab server ([LAB_SERVER.md](LAB_SERVER.md)).
 3. Move the repository and the 0.3.1 installers to the NAS ([LAB_SERVER.md](LAB_SERVER.md), sections 1 and 4).
 4. Obtain signing credentials and notarise or sign (see [SIGNING.md](SIGNING.md)).
 5. Curator decisions recorded in the local workbook notes (see [WORKBOOK_SEMANTICS.md](WORKBOOK_SEMANTICS.md)):

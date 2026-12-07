@@ -4,11 +4,15 @@ What changed in each version, newest first. [docs/STATUS.md](docs/STATUS.md) rec
 
 ## Unreleased
 
-Not in any installer yet. Build from source to use it.
+Nothing yet.
+
+## 0.4.0 (2026-12-07)
+
+The first installers since 0.3.1. The MCP server is still not in the installers; build it from source (see docs/MCP.md).
 
 ### Changes that affect existing projects and files
 
-- Two database upgrades happen the first time a project is opened (analysis register, record chain). The app keeps a copy of the database as it was, named `workspace.sqlite.before-schema-<n>.bak`, in the project folder.
+- Two database upgrades happen the first time a project is opened in 0.4.0 (analysis register, record chain). The app keeps a copy of the database as it was, named `workspace.sqlite.before-schema-<n>.bak`, in the project folder.
 - After that upgrade, the MCP server refuses a project until the app has opened it once.
 - Mac installers: one universal `…-mac.dmg` for Apple Silicon and Intel replaces the separate arm64 and x64 files. The Windows installer is named `…-windows-setup.exe`.
 - Every analysis-log fingerprint (formerly "signature") changes. Charts saved earlier keep the old 8-character value in their footer.
@@ -74,7 +78,6 @@ Not in any installer yet. Build from source to use it.
 - A corrected REDCap data dictionary now updates the values an earlier dictionary set.
 - Colour applied to a whole header, legend label or value through rich text is used for attribution; grey "Text 1" font is no longer taken for the default black.
 - Import warns when numeric participant IDs are displayed with leading zeros (shown as 0012, imported as 12), and when IDs or visits are in merged cells it says to unmerge them.
-
 - Numbered visits sort numerically on import (Month 2 before Month 6).
 - When the header row was not row 1 (for example, below a title), cell font colours were compared with row 1 instead of the headers. This could mark cells as "differs from the column attribution" wrongly, or miss cells that do differ. Imports are never changed, so import such a workbook again to correct its flags.
 - Chart SVG and PNG exports were malformed XML with the system and serif fonts.

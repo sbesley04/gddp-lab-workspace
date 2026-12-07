@@ -1,6 +1,6 @@
 # Validation summary
 
-Written 2026-11-19 for the unreleased source on `main`. This document brings together the evidence that the app does what it says, so that a statistician, a data manager or an institutional reviewer can check it without reading the code. It is a summary of tests that exist, with instructions to re-run them. It is **not** a regulatory validation, and no approval is claimed.
+Written 2026-11-19 for the source that became 0.4.0. This document brings together the evidence that the app does what it says, so that a statistician, a data manager or an institutional reviewer can check it without reading the code. It is a summary of tests that exist, with instructions to re-run them. It is **not** a regulatory validation, and no approval is claimed.
 
 ## What "validated" means here
 
@@ -10,7 +10,7 @@ Written 2026-11-19 for the unreleased source on `main`. This document brings tog
 | One answer everywhere | Tests assert that the table, chart, summary and export contain the same rows | |
 | Records cannot be altered unnoticed | Tests edit a project with another tool in seven ways; each fails verification | Detection, not prevention; see [THREAT_MODEL.md](THREAT_MODEL.md) |
 | Nothing leaves the computer | The UI tests assert that no network request was attempted | The test machine itself was online |
-| An installed build works | `--self-test` on the packaged app, run in CI on macOS and Windows | Not re-run by hand for the unreleased work |
+| An installed build works | `--self-test` on the packaged app, run in CI on macOS and Windows | Run by hand on the 0.4.0 installers (see STATUS) |
 
 ## Re-running the evidence
 

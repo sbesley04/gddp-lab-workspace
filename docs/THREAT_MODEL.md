@@ -1,6 +1,6 @@
 # Threat model
 
-Written 2026-11-19 for the unreleased source on `main`. It records what the app defends against, how, and what it leaves to the lab. It is a working document for developers and for anyone reviewing the app before institutional use. It is not a compliance statement.
+Written 2026-11-19 for the source that became 0.4.0. It records what the app defends against, how, and what it leaves to the lab. It is a working document for developers and for anyone reviewing the app before institutional use. It is not a compliance statement.
 
 ## What is protected
 

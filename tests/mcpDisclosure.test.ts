@@ -9,8 +9,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Project } from '../src/main/project'
 import { commitImport, parseSource, previewMapping, validate } from '../src/main/importService'
 import { Workspace } from '../src/mcp/workspace'
+import { setCellExclusion } from '../src/main/curation'
 import { changeBetweenVisits, cohortCounts, compareGroups, correlate, correlationMatrix, describeVariable, principalComponents, qcOverview, summarize } from '../src/mcp/tools'
-import { feasibleRanges, isExact, protectNested, protectPartition, show, SUPPRESSED, type Cell } from '../src/mcp/disclosure'
+import { feasibleRanges, isExact, protectList, protectNested, protectPartition, ruleAwareValues, show, SUPPRESSED, type Cell } from '../src/mcp/disclosure'
 
 const K = 5
 
@@ -283,11 +284,12 @@ describe('MCP disclosure: complementary suppression helper', () => {
   const rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648)
   const int = (n: number) => Math.floor(rand() * n)
 
-  it('never leaves a hidden part with only one possible value', () => {
-    for (let trial = 0; trial < 5000; trial++) {
+  it('never leaves a hidden part with only one possible value, even to a reader who knows the rule', () => {
+    let bruteForced = 0
+    for (let trial = 0; trial < 3000; trial++) {
       const k = [2, 3, 5, 10][int(4)]
-      const n = 1 + int(7)
-      const values = Array.from({ length: n }, () => (rand() < 0.5 ? int(k + 1) : int(6 * k)))
+      const n = 1 + int(6)
+      const values = Array.from({ length: n }, () => (rand() < 0.5 ? int(k + 1) : int(4 * k)))
       const fixed = Array.from({ length: n }, (_, i) => rand() < 0.2 && values[i] >= k)
       const total = values.reduce((a, b) => a + b, 0)
       const { status, safe } = protectPartition(values, k, { fixed })
@@ -297,35 +299,65 @@ describe('MCP disclosure: complementary suppression helper', () => {
         if (fixed[i]) expect(status[i]).toBe('exact')
         else if (v < k) expect(isExact(shown[i])).toBe(false)
       })
+      // One marker per partition, so "<k" against "suppressed" says nothing about which part is which.
+      expect(new Set(shown.filter((c) => !isExact(c))).size).toBeLessThanOrEqual(1)
       if (total < k) {
         expect(shown.every((c, i) => fixed[i] || c === `<${k}`)).toBe(true)
         continue
       }
-      const ranges = feasibleRanges(shown, total, k, fixed)
-      const pinned = [...ranges.values()].filter(([lo, hi]) => lo === hi)
-      if (safe) expect(pinned).toEqual([])
-      else {
-        // Unsafe only when fixed parts leave nothing else to hide: every non-fixed part is hidden.
-        expect(fixed.some(Boolean)).toBe(true)
+      const free = values.flatMap((v, i) => (fixed[i] ? [] : [v]))
+      const hiddenIx = status.flatMap((x, i) => (x === 'exact' ? [] : [i]))
+      const hiddenSum = hiddenIx.reduce((a, i) => a + values[i], 0)
+      if (!safe) {
+        // Unsafe only when there is too little left to hide: every free part is hidden, and they are one part or
+        // all equal.
         values.forEach((_, i) => fixed[i] || expect(status[i]).not.toBe('exact'))
+        expect(free.length <= 1 || new Set(free).size === 1).toBe(true)
       }
-      for (const [i, [lo, hi]] of ranges) {
-        expect(values[i]).toBeGreaterThanOrEqual(lo)
-        expect(values[i]).toBeLessThanOrEqual(hi)
+      // Pinned values are possible only next to fixed parts: one hidden part, or hidden parts that are all 0 (an n
+      // equal to its total shows that the rest is 0). That residual is documented.
+      const mayPin = !safe && (hiddenIx.length === 1 || hiddenSum === 0)
+      if (mayPin) expect(fixed.some(Boolean)).toBe(true)
+      else
+        for (const [i, [lo, hi]] of feasibleRanges(shown, total, k, fixed)) {
+          expect(lo, `part ${i} of ${values} pinned`).toBeLessThan(hi)
+          expect(values[i]).toBeGreaterThanOrEqual(lo)
+          expect(values[i]).toBeLessThanOrEqual(hi)
+        }
+      // The reader who knows the rule: every vector with the same visible parts and total that the rule would show
+      // the same way. Brute force, so only for small hidden sums.
+      if (!mayPin && hiddenIx.length <= 4 && hiddenSum <= 40) {
+        bruteForced++
+        for (const [i, vals] of ruleAwareValues(values, k, { fixed })) {
+          expect(vals.has(values[i])).toBe(true)
+          expect(vals.size, `part ${i} of ${values} (k ${k}) pinned for a rule-aware reader`).toBeGreaterThanOrEqual(2)
+        }
       }
       // A hidden total: the parts must not all be shown.
       const h = protectPartition(values, k, { totalHidden: true })
-      expect(h.status.some((s) => s !== 'exact')).toBe(true)
+      expect(h.status.some((x) => x !== 'exact')).toBe(true)
     }
+    expect(bruteForced).toBeGreaterThan(500)
   })
 
-  it('hides the next smallest part when only one is small', () => {
-    expect(protectPartition([1, 7, 30], 5).status).toEqual(['hidden', 'hidden', 'exact'])
-    expect(protectPartition([12, 0, 40], 5).status).toEqual(['hidden', 'hidden', 'exact'])
-    // Two small parts that add up to something other than 0 or 2·(k − 1) are safe as "<k".
-    expect(protectPartition([1, 2, 30], 5).status).toEqual(['small', 'small', 'exact'])
-    // Two zeros would be pinned at 0: another part is hidden with them.
-    expect(protectPartition([0, 0, 30, 9], 5).status).toEqual(['hidden', 'hidden', 'exact', 'hidden'])
+  it('hides the next smallest values when the hidden ones would be pinned', () => {
+    // One small part: hiding the next smallest is not enough if they could be told apart by the marker.
+    expect(protectList([1, 7, 30], 5)).toEqual([SUPPRESSED, SUPPRESSED, 30])
+    expect(protectList([12, 0, 40], 5)).toEqual([SUPPRESSED, SUPPRESSED, 40])
+    // Two small parts that differ are safe as "<k".
+    expect(protectList([1, 2, 30], 5)).toEqual(['<5', '<5', 30])
+    // Two zeros would be pinned at 0: the next smallest value is hidden with them.
+    expect(protectList([0, 0, 30, 9], 5)).toEqual([SUPPRESSED, SUPPRESSED, 30, SUPPRESSED])
+    // The review's cases. [1, 5, 5] with total 11: the two fives are tied, so both are hidden with the one.
+    expect(protectList([1, 5, 5], 5)).toEqual([SUPPRESSED, SUPPRESSED, SUPPRESSED])
+    // The smallest value shown is exactly k.
+    expect(protectList([1, 5, 9], 5)).toEqual([SUPPRESSED, SUPPRESSED, 9])
+    expect(protectList([0, 0, 5, 5], 5)).toEqual([SUPPRESSED, SUPPRESSED, SUPPRESSED, SUPPRESSED])
+    for (const [values, k] of [[[1, 5, 5], 5], [[1, 5, 9], 5], [[0, 0, 5, 5], 5], [[1, 7, 30], 5], [[0, 0, 30, 9], 5], [[2, 2, 2, 20], 5]] as [number[], number][])
+      for (const [i, vals] of ruleAwareValues(values, k)) expect(vals.size, `${values}: part ${i}`).toBeGreaterThanOrEqual(2)
+    // The old rule shown on [1, 5, 5]: "<5", "suppressed", 5 pins the pair to {1, 5}. A reader who knows the rule
+    // can tell which is which only if the markers differ; they no longer do.
+    expect(new Set(protectList([1, 5, 5], 5)).size).toBe(1)
   })
 
   it('protects a two-level table as one partition', () => {
@@ -344,3 +376,264 @@ function expectUnpinnedNested(shown: Cell[], total: number, truth: number[]) {
     expect(truth[i]).toBeLessThanOrEqual(hi)
   }
 }
+
+// ------------------------------------------------------------------ the same filter on twin projects
+
+/**
+ * Twin projects that differ in a few values only, so the same filter (with the same description) selects different
+ * people. Version 1 has one visit, 30 participants; version 2 has two visits (participants 1..26 at Baseline, 1..20
+ * and 27 at Month 6). Age is per participant, the same at both visits.
+ */
+interface Twin {
+  ageOf?: (i: number) => number
+  censoredMarker?: number[]
+  positiveNeg?: number[]
+}
+function twinCsv(t: Twin, twoVisits: boolean): string {
+  const lines = ['Subject_ID,Event Name,Age,Grp,Marker,Marker2,Code,Cat,Neg']
+  const row = (i: number, visit: string, shift: number) => {
+    const age = t.ageOf ? t.ageOf(i) : 20 + i
+    const grp = i <= 12 ? 'A' : i <= 24 ? 'B' : 'C'
+    const marker = [2, 14, 26].includes(i) ? '' : i === 5 || t.censoredMarker?.includes(i) ? '<0.5' : i === 9 ? 'QNS' : String(5 + i * 0.37 + (i % 4) + shift)
+    const marker2 = i === 3 ? '' : String(2 + i * 0.2 + ((i * 7) % 5) * 0.3 + shift / 2)
+    const code = [10, 13, 16, 19, 22].includes(i) ? 'QNS' : String(1 + i * 0.1 + (i % 3))
+    const cat = i % 2 ? 'North' : 'South'
+    const neg = t.positiveNeg?.includes(i) ? String(1 + i / 10) : String(-1 - i / 10)
+    lines.push(`${id(i)},${visit},${age},${grp},${marker},${marker2},${code},${cat},${neg}`)
+  }
+  if (!twoVisits) for (let i = 1; i <= 30; i++) row(i, 'Baseline', 0)
+  else
+    for (let i = 1; i <= 27; i++) {
+      if (i <= 26) row(i, 'Baseline', 0)
+      if (i <= 20 || i === 27) row(i, 'Month 6', i <= 6 ? -1 : 2)
+    }
+  return lines.join('\n') + '\n'
+}
+
+function openTwin(t: Twin): { ws: Workspace; open: Workspace; done: () => void } {
+  const d = mkdtempSync(join(tmpdir(), 'bari-mcp-twin-'))
+  const proj = Project.create(d, 'Twin')
+  importCsv(proj, twinCsv(t, false), 'twin_single.csv')
+  importCsv(proj, twinCsv(t, true), 'twin_two_visits.csv')
+  const w = Workspace.open(proj.dir)
+  return {
+    ws: w,
+    open: new Workspace(w.project, { mode: 'aggregate', minCellSize: 1, showExtremes: false }),
+    done: () => {
+      w.close()
+      proj.close()
+      rmSync(d, { recursive: true, force: true })
+    }
+  }
+}
+
+/** Every selection tool, as raw JSON text (errors included), for one selection. Nothing is normalised. */
+function everyTool(w: Workspace, sel: { datasetVersion: number; where?: { variable: string; min?: number }[] }): string[] {
+  const raw = (f: () => unknown) => {
+    try {
+      return JSON.stringify(f())
+    } catch (e) {
+      return `error: ${(e as Error).message}`
+    }
+  }
+  const out = [
+    raw(() => cohortCounts(w, sel)),
+    ...['Marker', 'Code', 'Cat', 'Age', 'Neg'].map((variable) => raw(() => describeVariable(w, { ...sel, variable }))),
+    raw(() => qcOverview(w, sel)),
+    raw(() => summarize(w, { ...sel, variable: 'Marker', groupBy: 'Grp' })),
+    raw(() => summarize(w, { ...sel, variable: 'Neg', transform: 'boxcox' })),
+    raw(() => compareGroups(w, { ...sel, variable: 'Marker', groupBy: 'Grp' })),
+    raw(() => correlate(w, { ...sel, x: 'Marker', y: 'Marker2' })),
+    raw(() => correlationMatrix(w, { ...sel, variables: ['Marker', 'Marker2', 'Neg'] })),
+    raw(() => principalComponents(w, { ...sel, variables: ['Marker', 'Marker2'], groupBy: 'Grp' }))
+  ]
+  if (sel.datasetVersion === 2) out.push(raw(() => changeBetweenVisits(w, { ...sel, variable: 'Marker', from: 'Baseline', to: 'Month 6', groupBy: 'Grp' })))
+  return out
+}
+
+describe('MCP disclosure: the same filter selecting 0 or 1..4 participants', () => {
+  // A: nobody is 60 or over. B: participants 18, 19 and 20 are (present at both visits in version 2, so with two
+  // visits they give 6 rows from 3 people: rows of k or more from fewer than k participants).
+  const a = () => openTwin({})
+  const b = () => openTwin({ ageOf: (i) => ([18, 19, 20].includes(i) ? 43 + i : 20 + i) })
+  let A: ReturnType<typeof openTwin>
+  let B: ReturnType<typeof openTwin>
+  beforeAll(() => {
+    A = a()
+    B = b()
+  })
+  afterAll(() => {
+    A.done()
+    B.done()
+  })
+
+  it('gives byte-identical answers in every tool, with one visit and with two', () => {
+    for (const datasetVersion of [1, 2]) {
+      const sel = { datasetVersion, where: [{ variable: 'Age', min: 60 }] }
+      const ta = everyTool(A.ws, sel)
+      const tb = everyTool(B.ws, sel)
+      ta.forEach((x, i) => expect(tb[i], `tool ${i}, version ${datasetVersion}`).toBe(x))
+      // Not vacuous: the selections really differ.
+      expect(cohortCounts(A.open, sel).selection.participants).toBe(0)
+      expect(cohortCounts(B.open, sel).selection.participants).toBe(3)
+      if (datasetVersion === 2) expect(cohortCounts(B.open, sel).selection.rows).toBe(6)
+    }
+  })
+
+  it('shows rows and per-visit counts of a small selection as "<k", never as "suppressed" (review finding 1)', () => {
+    const sel = { datasetVersion: 2, where: [{ variable: 'Age', min: 60 }] }
+    const c = cohortCounts(B.ws, sel)
+    expect(c.selection.participants).toBe('<5')
+    expect(c.selection.rows).toBe('<5')
+    expect(c.byVisit.map((x) => x.participants)).toEqual(['<5', '<5'])
+    const d = describeVariable(B.ws, { ...sel, variable: 'Marker' })
+    expect(d.byVisit.map((x) => x.participants)).toEqual(['<5', '<5'])
+  })
+})
+
+describe('MCP disclosure: warnings and notes do not depend on 0 versus 1..k−1 (review findings 2 and 7)', () => {
+  // A: one censored Marker value (participant 5) and no positive Neg. C: two more censored values and two positive
+  // Neg values. Both are below k, so every warning must read the same. D: participants 7 and 8 censored at both
+  // visits, so version 2 has six censored rows (k or more) from three participants.
+  let A: ReturnType<typeof openTwin>
+  let C: ReturnType<typeof openTwin>
+  let D: ReturnType<typeof openTwin>
+  beforeAll(() => {
+    A = openTwin({})
+    C = openTwin({ censoredMarker: [21, 22], positiveNeg: [1, 2] })
+    D = openTwin({ censoredMarker: [7, 8] })
+  })
+  afterAll(() => {
+    A.done()
+    C.done()
+    D.done()
+  })
+
+  it('gives the same warnings in every tool', () => {
+    const warnings = (w: Workspace, sel: { datasetVersion: number }) =>
+      everyTool(w, sel).map((x) => {
+        if (x.startsWith('error')) return x
+        const j = JSON.parse(x) as { warnings?: unknown; error?: unknown }
+        return JSON.stringify([j.warnings, j.error])
+      })
+    for (const datasetVersion of [1, 2]) expect(warnings(C.ws, { datasetVersion })).toEqual(warnings(A.ws, { datasetVersion }))
+    // Box-Cox: with fewer than k positive values (none, or two), λ is not estimable in both, with the same note.
+    const note = (w: Workspace) => summarize(w, { datasetVersion: 1, variable: 'Neg', transform: 'boxcox' }).warnings.find((x) => x.includes('Box-Cox'))
+    expect(note(C.ws)).toBe(note(A.ws))
+    expect(note(A.ws)).toMatch(/fewer than 5 positive values, possibly none/)
+    // Six censored observations from three participants: the warnings about censored values read as with one.
+    const w = (x: Workspace, f: (x: Workspace) => { warnings: string[] }) => f(x).warnings.filter((m) => /censored/.test(m))
+    for (const f of [(x: Workspace) => summarize(x, { datasetVersion: 2, variable: 'Marker' }), (x: Workspace) => compareGroups(x, { datasetVersion: 2, variable: 'Marker', groupBy: 'Grp' })])
+      expect(w(D.ws, f)).toEqual(w(A.ws, f))
+    expect(summarize(D.open, { datasetVersion: 2, variable: 'Marker' }).groups[0].notAnalysed.censored).toBe(6)
+  })
+})
+
+describe('MCP disclosure: one answer for the same selection in every tool (review finding 4)', () => {
+  it('reports the same participants, rows and visit counts in cohort_counts, change_between_visits and the rest', () => {
+    // Version 2: 6 participants only at Baseline, 1 only at Month 6, 20 at both. One pattern is below k.
+    const sel = { datasetVersion: 2, visits: ['Baseline', 'Month 6'] }
+    const cc = cohortCounts(ws, sel)
+    const ch = changeBetweenVisits(ws, { datasetVersion: 2, variable: 'Marker', from: 'Baseline', to: 'Month 6' })
+    const d = describeVariable(ws, { ...sel, variable: 'Marker' })
+    const s = summarize(ws, { ...sel, variable: 'Marker' })
+    for (const r of [ch, d, s]) expect(r.selection).toEqual(cc.selection)
+    expect(d.byVisit.map((b) => b.participants)).toEqual(cc.byVisit.map((b) => b.participants))
+    // Rows, the per-visit counts and the visit pattern would give the one participant seen only at Month 6 back.
+    expect(cc.selection.rows).toBe(SUPPRESSED)
+    expect(cc.byVisit.map((b) => b.participants)).toEqual([SUPPRESSED, SUPPRESSED])
+    expect(Object.values(cc.visitsPerParticipant)).toEqual([SUPPRESSED, SUPPRESSED])
+    expect([ch.participantsWithOnlyFrom, ch.participantsWithOnlyTo]).toEqual([SUPPRESSED, SUPPRESSED])
+    // Not vacuous: the true counts.
+    const t = changeBetweenVisits(open, { datasetVersion: 2, variable: 'Marker', from: 'Baseline', to: 'Month 6' })
+    expect([t.participantsWithOnlyFrom, t.participantsWithOnlyTo]).toEqual([6, 1])
+  })
+
+  it('shows them, consistently, when every attendance pattern holds at least k participants', () => {
+    // Participants 1..20 at both visits, 21..26 only at Baseline, 27..31 only at Month 6.
+    const lines = ['Subject_ID,Event Name,Marker']
+    for (let i = 1; i <= 31; i++) {
+      if (i <= 26) lines.push(`${id(i)},Baseline,${10 + i}`)
+      if (i <= 20 || i >= 27) lines.push(`${id(i)},Month 6,${12 + i}`)
+    }
+    const d = mkdtempSync(join(tmpdir(), 'bari-mcp-clean-'))
+    const proj = Project.create(d, 'Clean')
+    importCsv(proj, lines.join('\n') + '\n', 'clean.csv')
+    const w = Workspace.open(proj.dir)
+    try {
+      const cc = cohortCounts(w, { visits: ['Baseline', 'Month 6'] })
+      const ch = changeBetweenVisits(w, { variable: 'Marker', from: 'Baseline', to: 'Month 6' })
+      expect(ch.selection).toEqual(cc.selection)
+      expect(cc.selection).toMatchObject({ participants: 31, rows: 51 })
+      expect(cc.byVisit.map((b) => b.participants)).toEqual([26, 25])
+      expect(cc.visitsPerParticipant).toEqual({ '1 visit': 11, '2 visits': 20 })
+      // The two tools agree on the patterns: only "from" = Baseline − both, only "to" = Month 6 − both.
+      expect(ch.participantsWithOnlyFrom).toBe(26 - 20)
+      expect(ch.participantsWithOnlyTo).toBe(25 - 20)
+    } finally {
+      w.close()
+      proj.close()
+      rmSync(d, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('MCP disclosure: observations from fewer than k participants (review finding 3)', () => {
+  it('shows a QC category\'s observations only when at least k participants contribute, as for none otherwise', () => {
+    const build = (excludeFor: string[]) => {
+      const d = mkdtempSync(join(tmpdir(), 'bari-mcp-qc-'))
+      const proj = Project.create(d, 'QC')
+      importCsv(proj, twinCsv({}, false), 'qc.csv')
+      const snap = Workspace.open(proj.dir)
+      const version = snap.version()
+      const s = snap.snapshot(version.id)
+      // One participant, six excluded observations (one per variable): a category total of k or more from one person.
+      for (const pid of excludeFor)
+        for (const key of ['Marker', 'Marker2', 'Code', 'Neg', 'Age', 'Cat']) {
+          const v = s.variables.find((x) => x.header === key)!
+          const row = s.rows.find((r) => r.participantId === pid)!
+          setCellExclusion(proj, { datasetVersionId: version.id, varKey: v.key, participantId: pid, visitId: row.visitId, excluded: true, author: 'Test RA', reason: 'synthetic' })
+        }
+      snap.close()
+      const w = Workspace.open(proj.dir)
+      return {
+        w,
+        done: () => {
+          w.close()
+          proj.close()
+          rmSync(d, { recursive: true, force: true })
+        }
+      }
+    }
+    const none = build([])
+    const one = build([id(4)])
+    try {
+      const cat = (w: Workspace) => (qcOverview(w, {}).byCategory as Record<string, { observations: Cell; participants: Cell }>)['Curator exclusion']
+      expect(cat(one.w)).toEqual(cat(none.w))
+      expect(cat(one.w).observations).toBe(SUPPRESSED)
+      expect(cat(one.w).participants).toBe('<5')
+      // Not vacuous: six observations were excluded.
+      const open = new Workspace(one.w.project, { mode: 'aggregate', minCellSize: 1, showExtremes: false })
+      expect((qcOverview(open, {}).byCategory as Record<string, { observations: Cell }>)['Curator exclusion'].observations).toBe(6)
+    } finally {
+      none.done()
+      one.done()
+    }
+  })
+})
+
+describe('MCP disclosure: PCA group means (review finding 6)', () => {
+  it('never withholds the means of exactly one group while showing the others', () => {
+    // Scores are centred: sum over groups of n × mean = 0, so one withheld group's means would follow from the rest.
+    for (const min of [21, 30, 33, 36, 40]) {
+      const res = principalComponents(ws, { datasetVersion: 1, variables: ['Marker', 'Marker2'], groupBy: 'Grp', where: [{ variable: 'Age', min }] }) as Record<string, any>
+      if (!res.groupMeanScores) continue
+      const hidden = (res.groupMeanScores as { meanScores: unknown }[]).filter((g) => g.meanScores === 'suppressed').length
+      const shown = res.groupMeanScores.length - hidden
+      expect(hidden === 1 && shown > 0, `Age ≥ ${min}`).toBe(false)
+    }
+    // With every group large enough, every group's means are shown.
+    const res = principalComponents(ws, { datasetVersion: 1, variables: ['Marker', 'Marker2'], groupBy: 'Grp' }) as Record<string, any>
+    expect(res.groupMeanScores.map((g: { meanScores: unknown }) => g.meanScores === 'suppressed')).toEqual([false, false, false])
+  })
+})

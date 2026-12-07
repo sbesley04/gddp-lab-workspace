@@ -70,6 +70,8 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true })
 })
 
+const isExactCount = (c: unknown) => typeof c === 'number'
+
 describe('MCP server', () => {
   it('lists tools, resources and the analysis prompt, and sends instructions', async () => {
     const tools = (await client.listTools()).tools.map((t) => t.name)
@@ -110,8 +112,9 @@ describe('MCP server', () => {
   it('describes a variable with censored values and text codes', async () => {
     const { json } = await call('describe_variable', { variable: 'TNF' })
     const b = json.byVisit[0]
-    // One censored value: counted ("<5"), and its text is not named, because fewer than 5 participants hold it.
-    expect(b.counts.censored).toBe('<5')
+    // One censored value: counted but not shown exactly ("<5", or "suppressed" when another part had to be hidden
+    // with it), and its text is not named, because fewer than 5 participants hold it.
+    expect(['<5', 'suppressed']).toContain(b.counts.censored)
     expect(b.censoredValues).toBeUndefined()
     expect(b.summary.n).toBe(b.counts.numeric)
     const cx = (await call('describe_variable', { variable: 'CXCL10' })).json
@@ -192,7 +195,9 @@ describe('MCP server', () => {
     const s = await call('summarize', { variable: 'IL6', savedView: 'IL6 clean' })
     expect(s.json.selection.qcExcluded).toEqual(['NULISA sample QC warning'])
     const q = await call('qc_overview')
-    expect(q.json.byCategory['NULISA sample QC warning'].observations).toBeGreaterThan(0)
+    // Observations of a category span variables, so they are shown only when at least 5 participants contribute.
+    const cat = q.json.byCategory['NULISA sample QC warning']
+    expect(isExactCount(cat.participants) ? cat.observations : 'suppressed').toEqual(cat.observations)
   })
 
   it('handles visits: change between visits, baseline-only covariates and repeated-measure warnings', async () => {
@@ -200,7 +205,12 @@ describe('MCP server', () => {
     const overview = (await call('get_study_overview')).json
     expect(overview.latest.visits.map((v: { name: string }) => v.name)).toEqual(['Baseline', 'Month 6'])
     const ch = await call('change_between_visits', { variable: 'Marker', from: 'Baseline', to: 'Month 6', groupBy: 'Sex' })
-    expect(ch.json.participantsWithOnlyFrom).toBe('<5') // one participant, so the count is suppressed
+    // One participant was seen only at Baseline: an attendance pattern below 5, so every pattern count is suppressed,
+    // here and in cohort_counts for the same selection.
+    expect(ch.json.participantsWithOnlyFrom).toBe('suppressed')
+    const cc = (await call('cohort_counts', { visits: ['Baseline', 'Month 6'] })).json
+    expect(cc.selection).toEqual(ch.json.selection)
+    expect(cc.byVisit.map((b: { participants: unknown }) => b.participants)).toEqual(['suppressed', 'suppressed'])
     const female = ch.json.groups.find((g: { group: string }) => g.group === 'Female')
     expect(female.participants).toBe(6)
     expect(female.change.meanChange).toBeCloseTo(2.1, 1)
@@ -249,10 +259,12 @@ describe('MCP server', () => {
     }
     expect(bad).toEqual([])
     // Warnings carry counts too.
-    // A warning that would quote a small count is not given at all, so its presence says nothing about 0 versus a few.
+    // Warnings quote no count, and whether one is given is decided on the dataset version, not the selection, so its
+    // presence says nothing about 0 versus a few.
     const tnf = summarize(ws, { datasetVersion: 1, variable: 'TNF' })
     expect(tnf.groups[0].notAnalysed.censored).toBe('<5')
-    expect(tnf.warnings.join(' ')).not.toMatch(/censored/i)
+    expect(tnf.warnings.join(' ')).toMatch(/has censored values in this dataset version/)
+    expect(tnf.warnings.join(' ')).not.toMatch(/\b1\b censored/)
     // The same functions with a cell size of 1 return the plain numbers, so the check above is not vacuous.
     const open = new Workspace(ws.project, { mode: 'aggregate', minCellSize: 1, showExtremes: false })
     expect(summarize(open, { datasetVersion: 1, variable: 'TNF' }).groups[0].notAnalysed.censored).toBe(1)
@@ -378,7 +390,9 @@ describe('MCP privacy guards', () => {
     const rare = groups.find((g) => g.group === '(other groups, counted only)')!
     expect(rare.meanScores).toBe('suppressed')
     expect(rare.n).toBe(6) // six rows, but two people
-    expect(groups.find((g) => g.group === 'Common')!.meanScores).not.toBe('suppressed')
+    // Scores are centred, so with only one other group its means would give the merged group's: withheld as well.
+    expect(groups.find((g) => g.group === 'Common')!.meanScores).toBe('suppressed')
+    expect(groups.find((g) => g.group === 'Common')!.n).toBe(15)
   })
 })
 

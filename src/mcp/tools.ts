@@ -31,7 +31,7 @@ import { getStudyContext } from '../main/curation'
 import { segmentsOf } from '../main/snapshot'
 import { getView, listViews } from '../main/views'
 import { ToolError, type Workspace } from './workspace'
-import { isExact, primary, protectList, protectNested, protectPartition, protectRecord, show, SUPPRESSED, type Cell } from './disclosure'
+import { isExact, partSum, primary, protectList, protectNested, protectRecord, SUPPRESSED, type Cell } from './disclosure'
 
 // ------------------------------------------------------------------ inputs
 
@@ -160,7 +160,7 @@ export function resolveSelection(ws: Workspace, input: SelectionInput, forceVisi
     const snap = ws.snapshot(view.datasetVersionId, view.metadataVersion)
     let spec = view.spec.selection
     if (forceVisits) spec = { ...spec, visitIds: resolveVisits(snap, forceVisits) }
-    return { ws, snap, spec, sel: computeSelection(snap, spec), versionNumber: view.datasetVersionNumber, warnings }
+    return { ws, snap, spec, sel: belowMinimumAsEmpty(ws, computeSelection(snap, spec)), versionNumber: view.datasetVersionNumber, warnings }
   }
   const ver = ws.version(input.datasetVersion)
   const snap = ws.snapshot(ver.id)
@@ -171,7 +171,22 @@ export function resolveSelection(ws: Workspace, input: SelectionInput, forceVisi
     qc: { exclude: input.qcExclude ?? DEFAULT_QC_POLICY.exclude },
     filter: { type: 'group', id: 'root', op: input.match === 'any' ? 'or' : 'and', children: (input.where ?? []).map((c, i) => toCondition(snap, c, i)) }
   }
-  return { ws, snap, spec, sel: computeSelection(snap, spec), versionNumber: ver.versionNumber, warnings }
+  return { ws, snap, spec, sel: belowMinimumAsEmpty(ws, computeSelection(snap, spec)), versionNumber: ver.versionNumber, warnings }
+}
+
+/**
+ * A selection of fewer than k participants is replaced by the empty selection (its rows count as not matching the
+ * filters). Every tool then answers exactly as it would for a selection of no one, so nothing in a result (counts,
+ * labels, warnings or errors) can tell 0 participants from 1..k−1, whatever a count is derived from.
+ */
+function belowMinimumAsEmpty(ws: Workspace, sel: SelectionResult): SelectionResult {
+  if (sel.participantIds.length >= ws.policy.minCellSize || sel.participantIds.length === 0) return sel
+  return {
+    ...sel,
+    rows: [],
+    participantIds: [],
+    excludedRows: [...sel.excludedRows, ...sel.rows.map((row) => ({ row, reason: 'Did not match: fewer than the minimum cell size selected' }))]
+  }
 }
 
 // ------------------------------------------------------------------ privacy helpers
@@ -218,40 +233,85 @@ function selectedVisits(r: Resolved) {
   return r.spec.visitIds === 'all' ? r.snap.visits : r.snap.visits.filter((v) => (r.spec.visitIds as string[]).includes(v.id))
 }
 
-/**
- * Participants and rows of a set of rows, as shown. A participant has at most one row per visit (the importer refuses
- * duplicates), so with one visit rows equal participants. With several visits, participants and rows together say
- * how many participants were seen at how many visits (with two visits: rows − participants attended both). Rows are
- * therefore shown only when every "seen at j visits" count, j = 1..V, is at least k; otherwise "suppressed".
- */
-function rowsCell(ws: Workspace, snap: DatasetSnapshot, rows: number[], visitCount: number): Cell {
-  if (visitCount <= 1 || K(ws) <= 1) return count(ws, rows.length)
-  const per = new Map<string, number>()
-  for (const r of rows) per.set(snap.rows[r].participantId, (per.get(snap.rows[r].participantId) ?? 0) + 1)
-  const dist = new Array<number>(visitCount + 1).fill(0)
-  for (const n of per.values()) dist[Math.min(n, visitCount)]++
-  if (rows.length < K(ws)) return count(ws, rows.length)
-  return dist.slice(1).every((n) => n >= K(ws)) ? rows.length : SUPPRESSED
-}
+/** Most visits for which attendance patterns are worked out; with more, the multi-visit counts are suppressed. */
+const MAX_PATTERN_VISITS = 12
 
-interface SelectionCounts {
+/**
+ * The selection-level counts every tool reports (participants, rows, participants at each visit, and how many visits
+ * each participant was seen at), as one deterministic function of the selected rows, so every tool shows the same
+ * values for the same selection.
+ *
+ * With one visit, rows equal participants (the importer refuses duplicate participant/visit rows). With several, all
+ * of these are sums of one partition of the participants: by attendance pattern, the set of selected visits at which a
+ * participant was seen (2^V − 1 patterns, empty ones included). Together they can give a pattern back by subtraction
+ * (with two visits: participants − participants at "to" = participants seen only at "from"). So they are shown only
+ * when every attendance pattern holds at least k participants; otherwise each is "suppressed" and only the
+ * participants are shown. Whether a pattern is empty or small makes no difference to the result.
+ */
+interface SelectionShape {
   participants: Cell
   rows: Cell
-  visits: number
+  visitParticipants: Cell[]
+  visitsPerParticipant: Record<string, Cell>
+  /** All the counts above are exact (a single visit, or every attendance pattern at least k). */
+  clean: boolean
 }
 
-function selectionCounts(ws: Workspace, r: Resolved): SelectionCounts {
-  const visits = selectedVisits(r).length
-  return { participants: count(ws, r.sel.participantIds.length), rows: rowsCell(ws, r.snap, r.sel.rows, visits), visits }
+const visitsLabel = (j: number) => `${j} visit${j === 1 ? '' : 's'}`
+
+function selectionShape(ws: Workspace, snap: DatasetSnapshot, rows: number[], visits: { id: string }[]): SelectionShape {
+  const k = K(ws)
+  const V = Math.max(1, visits.length)
+  const byPid = new Map<string, number>()
+  const vIndex = new Map(visits.map((v, i) => [v.id, i]))
+  for (const row of rows) {
+    const info = snap.rows[row]
+    byPid.set(info.participantId, (byPid.get(info.participantId) ?? 0) | (1 << (vIndex.get(info.visitId) ?? 0)))
+  }
+  const P = byPid.size
+  const visitPeople = visits.map((_, i) => [...byPid.values()].filter((m) => m & (1 << i)).length)
+  const dist: Record<string, number> = {}
+  for (let j = 1; j <= V; j++) dist[visitsLabel(j)] = 0
+  for (const m of byPid.values()) {
+    let bits = 0
+    for (let x = m; x; x >>= 1) bits += x & 1
+    dist[visitsLabel(bits)]++
+  }
+  let clean = P >= k
+  if (clean && V > 1 && k > 1) {
+    if (V > MAX_PATTERN_VISITS) clean = false
+    else {
+      const patterns = new Array<number>(1 << V).fill(0)
+      for (const m of byPid.values()) patterns[m]++
+      clean = patterns.slice(1).every((n) => n >= k)
+    }
+  }
+  if (P < k) {
+    // Only the empty selection gets here with k > 1 (see belowMinimumAsEmpty): every count is "<k".
+    const small = primary(0, k)
+    return { participants: primary(P, k), rows: primary(rows.length, k), visitParticipants: visits.map(() => small), visitsPerParticipant: Object.fromEntries(Object.keys(dist).map((key) => [key, primary(dist[key], k)])), clean: k <= 1 }
+  }
+  const shown = (n: number): Cell => (clean ? n : SUPPRESSED)
+  return {
+    participants: P,
+    rows: shown(rows.length),
+    visitParticipants: visitPeople.map(shown),
+    visitsPerParticipant: Object.fromEntries(Object.entries(dist).map(([key, n]) => [key, shown(n)])),
+    clean
+  }
+}
+
+function shapeOf(ws: Workspace, r: Resolved): SelectionShape {
+  return selectionShape(ws, r.snap, r.sel.rows, selectedVisits(r))
 }
 
 // ------------------------------------------------------------------ shared result parts
 
-/** The selection block. `hideRows` hides the row count when a result's own partitions need it hidden. */
-function selectionInfo(ws: Workspace, r: Resolved, hideRows = false) {
+/** The selection block: the same in every tool for the same selection. */
+function selectionInfo(ws: Workspace, r: Resolved) {
   const { snap, spec, sel } = r
   const visitNames = spec.visitIds === 'all' ? 'all' : spec.visitIds.map((id) => snap.visits.find((v) => v.id === id)?.name ?? id)
-  const sc = selectionCounts(ws, r)
+  const sc = shapeOf(ws, r)
   return {
     datasetVersion: r.versionNumber,
     metadataVersion: snap.metadataVersion,
@@ -259,7 +319,7 @@ function selectionInfo(ws: Workspace, r: Resolved, hideRows = false) {
     filter: describeFilter(sel.ctx, spec.filter),
     qcExcluded: spec.qc.exclude.map((c) => QC_CATEGORY_LABELS[c]),
     participants: sc.participants,
-    rows: hideRows && isExact(sc.rows) ? SUPPRESSED : sc.rows
+    rows: sc.rows
   }
 }
 
@@ -280,14 +340,23 @@ function repeatedWarning(ws: Workspace, r: Resolved, rows: number[], warnings: s
     )
 }
 
+/**
+ * The values a transform is estimated from. Box-Cox λ is estimated only from at least max(3, k) positive values: with
+ * fewer, it is reported as not estimable, so whether it can be estimated says nothing about 0 versus a few values.
+ */
+function transformBasis(ws: Workspace, id: TransformId | undefined, values: number[]): number[] {
+  if (id !== 'boxcox') return values
+  return values.filter((x) => x > 0 && Number.isFinite(x)).length >= Math.max(3, K(ws)) ? values : []
+}
+
 /** States a parameter the transform estimated from the selection (Box-Cox λ), so the analysis can be reproduced. */
-function noteTransform(id: TransformId | undefined, basis: number[], warnings: string[], what: string) {
+function noteTransform(ws: Workspace, id: TransformId | undefined, basis: number[], warnings: string[], what: string) {
   const prm = id ? transformParams(id, basis) : null
   if (!prm) return
   // The number of positive values is not quoted: it is the sum of the per-group analysed counts.
   warnings.push(
     prm.lambda === null
-      ? `Box-Cox λ cannot be estimated for ${what} (fewer than 3 positive values, or no spread), so it has no transformed values.`
+      ? `Box-Cox λ cannot be estimated for ${what} (fewer than ${Math.max(3, K(ws))} positive values, possibly none, or no spread), so it has no transformed values.`
       : `Box-Cox λ = ${sig(prm.lambda)} for ${what}, estimated by maximum likelihood (y ~ 1) from the positive values in this selection.${prm.atLimit ? ' λ reached the search limit (±10), so Box-Cox fits these values poorly.' : ''}`
   )
 }
@@ -441,19 +510,20 @@ function measure(r: Resolved, ref: string): VariableInfo {
   return v
 }
 
-/** Given only when at least k values are censored; the counts themselves are in the result. */
-function censoredNote(ws: Workspace, n: number, warnings: string[], what: string, where: string) {
-  if (n >= K(ws))
-    warnings.push(`Censored values of ${what} (e.g. "<0.5", below a detection limit; counted in ${where}) are not numbers and were left out, never replaced by their bound. Results may be biased upward when many values are censored.`)
+/**
+ * Notes about values left out are decided on the whole dataset version, never on the selection: a note that appeared
+ * only when the selection held some (or at least k) such values would say something about a few people, since k
+ * values can come from fewer than k participants over several visits.
+ */
+function censoredNote(v: VariableInfo, warnings: string[], where: string) {
+  if (v.counts.censored > 0)
+    warnings.push(`${v.header} has censored values in this dataset version (e.g. "<0.5", below a detection limit). Any in this selection are not numbers and were left out, never replaced by their bound (counted in ${where}). Results may be biased upward when many values are censored.`)
+}
+function noTransformNote(id: TransformId | undefined, what: string, warnings: string[], where: string) {
+  if (id && id !== 'none') warnings.push(`Values of ${what} with no ${transformName(id)} transform (e.g. zero or negative under a log) are left out${where ? `; see ${where}` : ''}.`)
 }
 
 // ------------------------------------------------------------------ tools
-
-/** Participants at each visit, as shown: they add up to the rows, so they are protected as a partition. */
-function visitParticipants(ws: Workspace, snap: DatasetSnapshot, visits: { id: string }[], rows: number[], rowsShown: Cell): Cell[] {
-  const people = visits.map((vis) => participantsOfRows(snap, rows.filter((row) => snap.rows[row].visitId === vis.id)))
-  return protectList(people, K(ws), { totalHidden: visits.length > 1 && !isExact(rowsShown) })
-}
 
 export function studyOverview(ws: Workspace) {
   const versions = ws.versions()
@@ -475,16 +545,16 @@ export function studyOverview(ws: Workspace) {
   const unresolvedMeta = measures.filter((v) => v.meta.unit.status === 'unknown' || v.meta.definition.status === 'unknown').length
   const needsReview = snap.flags.filter((f) => f.status === 'needs_review').length
   const study = getStudyContext(ws.project, latest.id, snap.metadataVersion)
-  const versionRows = (id: string) => {
+  // The same counts get_cohort_counts gives for the whole version with every visit selected.
+  const versionShape = (id: string) => {
     const s = ws.snapshot(id)
-    return rowsCell(ws, s, s.rows.map((r) => r.index), s.visits.length)
+    return selectionShape(ws, s, s.rows.map((r) => r.index), s.visits)
   }
-  const latestRows = versionRows(latest.id)
-  const visitPeople = visitParticipants(ws, snap, snap.visits, sel.rows, latestRows)
+  const visitPeople = versionShape(latest.id).visitParticipants
   return {
     project: freeText(ws, ws.project.info.name),
     // The source file is identified by SHA-256 only, as in the analysis log: file names often carry dates or study details.
-    datasetVersions: versions.map((v) => ({ version: v.versionNumber, sourceSha256: v.sha256, sheet: v.sheetName, importedAt: v.createdAt.slice(0, 10), rows: versionRows(v.id), participants: count(ws, v.participants), columns: v.columns })),
+    datasetVersions: versions.map((v) => ({ version: v.versionNumber, sourceSha256: v.sha256, sheet: v.sheetName, importedAt: v.createdAt.slice(0, 10), rows: versionShape(v.id).rows, participants: count(ws, v.participants), columns: v.columns })),
     latest: {
       version: latest.versionNumber,
       metadataVersion: snap.metadataVersion,
@@ -628,60 +698,54 @@ export function describeVariable(ws: Workspace, input: SelectionInput & { variab
   const meta = Object.fromEntries(META_FIELDS.map((f) => [f, { value: v.meta[f].value, status: v.meta[f].status, source: v.meta[f].provenance }]))
   const segments = segmentsOf(ws.project, snap.datasetVersionId, snap.metadataVersion)
   const seg = segments.find((s) => s.index === v.groupSegment)
-  const sc = selectionCounts(ws, r)
   // Every selected visit is listed, even with no rows, so an empty visit looks like one with a few participants.
   const visits = selectedVisits(r)
+  // Each visit's participants (one row per participant per visit) come from the selection's shape, as in every tool.
+  const visitTotals = shapeOf(ws, r).visitParticipants
   const rowsOf = visits.map((vis) => sel.rows.filter((row) => snap.rows[row].visitId === vis.id))
-  // One flat partition of the selection's rows: for each visit, missing + QC-excluded + the included values split by
-  // kind and label. Each visit's participants (one row per participant per visit), and the included, censored and
-  // text counts, are subtotals of it. Protecting the cells together stops a subtotal being played against its parts.
-  const layouts = rowsOf.map((rows) => {
+  // Each visit's rows are one partition: missing + QC-excluded + the included values split by kind and label. Its
+  // total is known when the visit's participants are shown, and hidden otherwise. The included, censored and text
+  // counts are sums of its parts, shown only when they can be worked out from what is shown anyway.
+  const byVisit = visits.map((vis, i) => {
+    const rows = rowsOf[i]
     const sub = { ...sel, rows }
     const c = countsFor(sub, v.index)
     const nums = numericColumn(sub, v.index)
-    const withSummary = v.role === 'measure' && !isCategorical && nums.length >= Math.max(3, k)
+    const withSummary = v.role === 'measure' && !isCategorical && nums.length >= Math.max(3, k) && participantsOfRows(snap, rows) >= k
     const valueLabels = (kind: 'censored' | 'text') =>
       rows.flatMap((row) => {
         const o = getObservation(sel.ctx, row, v.index)
         return o.value.k === kind && !o.qcExcludedBy.length ? [o.value.raw.trim()] : []
       })
-    const cells: { key: string; part: 'missing' | 'qcExcluded' | 'numeric' | 'censored' | 'text' | 'category'; label?: string; n: number; fixed?: boolean }[] = [
-      { key: 'missing', part: 'missing', n: c.missing },
-      { key: 'qcExcluded', part: 'qcExcluded', n: c.qcExcluded }
+    const cells: { part: 'missing' | 'qcExcluded' | 'numeric' | 'censored' | 'text' | 'category'; label?: string; n: number; fixed?: boolean }[] = [
+      { part: 'missing', n: c.missing },
+      { part: 'qcExcluded', n: c.qcExcluded }
     ]
     if (reportable) {
       const cats = labelCounts(rows.map((row) => categoryLabel(sub, row, v.index)).filter((l) => !isSpecialGroup(l)), orderedCategories(reportable), OTHER_CATEGORY)
-      for (const [label, n] of Object.entries(cats)) cells.push({ key: `category:${label}`, part: 'category', label, n })
+      for (const [label, n] of Object.entries(cats)) cells.push({ part: 'category', label, n })
     } else {
       // The summary's n reveals the numeric count, so that cell is never the one hidden.
-      cells.push({ key: 'numeric', part: 'numeric', n: c.numeric, fixed: withSummary })
+      cells.push({ part: 'numeric', n: c.numeric, fixed: withSummary })
       const cens = named && named.censored.length ? labelCounts(valueLabels('censored'), named.censored, OTHER_CENSORED) : { '': c.censored }
-      for (const [label, n] of Object.entries(cens)) cells.push({ key: `censored:${label}`, part: 'censored', label: label || undefined, n })
+      for (const [label, n] of Object.entries(cens)) cells.push({ part: 'censored', label: label || undefined, n })
       const text = named && named.text.length ? labelCounts(valueLabels('text'), named.text, OTHER_TEXT) : { '': c.text }
-      for (const [label, n] of Object.entries(text)) cells.push({ key: `text:${label}`, part: 'text', label: label || undefined, n })
+      for (const [label, n] of Object.entries(text)) cells.push({ part: 'text', label: label || undefined, n })
     }
-    return { c, nums, withSummary, cells }
-  })
-  const prot = protectNested(
-    layouts.map((l) => l.cells.map((x) => x.n)),
-    k,
-    { totalHidden: !isExact(sc.rows), fixed: layouts.map((l) => l.cells.map((x) => !!x.fixed)) }
-  )
-  const byVisit = visits.map((vis, i) => {
-    const { c, nums, withSummary, cells } = layouts[i]
-    const shown = prot.cells[i]
-    const visitShown = prot.subtotals[i]
-    // A subtotal of some of the visit's cells: exact when its cells are, or when it is all that is left of a visit
-    // total that is shown; "<k" when the whole visit is below k; otherwise suppressed.
-    const subtotal = (pick: (x: (typeof cells)[number]) => boolean): Cell => {
-      const ix = cells.flatMap((x, j) => (pick(x) ? [j] : []))
-      const sum = ix.reduce((a, j) => a + cells[j].n, 0)
-      if (ix.length === 1) return shown[ix[0]]
-      if (ix.every((j) => isExact(shown[j]))) return sum
-      if (isExact(visitShown) && cells.every((_, j) => ix.includes(j) || isExact(shown[j]))) return sum
-      if (visitShown === `<${k}`) return visitShown
-      return SUPPRESSED
-    }
+    const visitShown = visitTotals[i]
+    const shown = protectList(
+      cells.map((x) => x.n),
+      k,
+      { totalHidden: !isExact(visitShown), fixed: cells.map((x) => !!x.fixed) }
+    )
+    const subtotal = (pick: (x: (typeof cells)[number]) => boolean): Cell =>
+      partSum(
+        cells.map((x) => x.n),
+        shown,
+        cells.map(pick),
+        visitShown,
+        k
+      )
     const cellOf = (part: string) => shown[cells.findIndex((x) => x.part === part)]
     const labelled = (part: 'censored' | 'text' | 'category') => {
       const xs = cells.flatMap((x, j) => (x.part === part && x.label !== undefined ? [[x.label, shown[j]] as const] : []))
@@ -717,7 +781,9 @@ export function describeVariable(ws: Workspace, input: SelectionInput & { variab
   // Categories the QC policy excludes are counted per visit in counts.qcExcluded; their totals would add up those
   // counts, so they are not repeated here. Every other category is listed, with or without flags.
   const shownCats = QC_CATEGORIES.filter((c) => !r.spec.qc.exclude.includes(c))
-  const flagCells = partition(ws, Object.fromEntries(shownCats.map((c) => [flags[c].label, flags[c].observations])) as Record<string, number>)
+  // One variable: one observation per participant per visit, so with several visits a count is thresholded on people.
+  const flagShown = byPeople(ws, shownCats.map((c) => ({ n: flags[c].observations, people: flags[c].participants })), visits.length <= 1, true)
+  const flagCells = Object.fromEntries(shownCats.map((c, i) => [flags[c].label, flagShown[i]]))
   const reviewFlags = snap.flags.filter((f) => f.variable === v.index && f.status === 'needs_review').length
   const headerNotes = snap.annotations.filter((a) => a.variable === v.index && a.row === null).map((a) => a.text)
   const cellComments = snap.annotations.filter((a) => a.variable === v.index && a.row !== null).length
@@ -752,29 +818,24 @@ export function describeVariable(ws: Workspace, input: SelectionInput & { variab
 export function cohortCounts(ws: Workspace, input: SelectionInput) {
   const r = resolveSelection(ws, input)
   const { snap, sel } = r
-  const sc = selectionCounts(ws, r)
   const visits = selectedVisits(r)
-  const people = visitParticipants(ws, snap, visits, sel.rows, sc.rows)
-  const perParticipant = new Map<string, number>()
-  for (const row of sel.rows) perParticipant.set(snap.rows[row].participantId, (perParticipant.get(snap.rows[row].participantId) ?? 0) + 1)
-  // Every possible number of visits is listed, so an absent one looks like a small one.
-  const dist: Record<string, number> = {}
-  for (let j = 1; j <= Math.max(1, visits.length); j++) dist[`${j} visit${j === 1 ? '' : 's'}`] = 0
-  for (const n of perParticipant.values()) dist[`${n} visit${n === 1 ? '' : 's'}`] = (dist[`${n} visit${n === 1 ? '' : 's'}`] ?? 0) + 1
+  const shape = shapeOf(ws, r)
+  // The same rows, unfiltered: the version's rows at the selected visits, and at every visit.
+  const atVisits = selectionShape(ws, snap, snap.rows.filter((row) => visits.some((v) => v.id === row.visitId)).map((row) => row.index), visits)
+  const everything = selectionShape(ws, snap, snap.rows.map((row) => row.index), snap.visits)
   // The reasons are two fixed buckets: listing each combination of failing conditions would show which combinations
-  // occur at all, which says something about the few people behind a rare one.
+  // occur at all, which says something about the few people behind a rare one. Each bucket is the difference of two
+  // row counts, so it is shown only when both of those are.
   const notVisit = sel.excludedRows.filter((e) => e.reason === 'Visit not selected').length
   const noMatch = sel.excludedRows.length - notVisit
+  const difference = (n: number, a: Cell, b: Cell) => (isExact(a) && isExact(b) ? count(ws, n) : SUPPRESSED)
   return {
     selection: selectionInfo(ws, r),
-    byVisit: visits.map((vis, i) => ({ visit: vis.name, participants: people[i] })),
-    visitsPerParticipant: partition(ws, dist, { totalHidden: !isExact(sc.participants) }),
+    byVisit: visits.map((vis, i) => ({ visit: vis.name, participants: shape.visitParticipants[i] })),
+    visitsPerParticipant: shape.visitsPerParticipant,
     excludedRowsByReason: {
-      // Rows at visits that were not selected: fixed by the visits alone.
-      'Visit not selected': count(ws, notVisit),
-      // Rows at the selected visits that the filters left out. With the rows at the selected visits known from
-      // get_study_overview, this count gives the selection's rows, so it is shown only when those are shown.
-      'Did not match the filters': isExact(sc.rows) ? count(ws, noMatch) : noMatch < K(ws) ? count(ws, noMatch) : SUPPRESSED
+      'Visit not selected': difference(notVisit, everything.rows, atVisits.rows),
+      'Did not match the filters': difference(noMatch, atVisits.rows, shape.rows)
     },
     warnings: r.warnings
   }
@@ -787,18 +848,14 @@ export function summarize(ws: Workspace, input: SelectionInput & { variable: str
   const g = checkGroupVar(r, input.groupBy)
   const k = K(ws)
   const warnings = [...r.warnings]
-  const basis = numericColumn(r.sel, v.index)
-  noteTransform(input.transform, basis, warnings, v.header)
-  const sc = selectionCounts(ws, r)
+  const basis = transformBasis(ws, input.transform, numericColumn(r.sel, v.index))
+  noteTransform(ws, input.transform, basis, warnings, v.header)
+  const sc = { ...shapeOf(ws, r), visits: selectedVisits(r).length }
   const groups = groupRows(r, g, input.groupFrom ?? 'same_row', r.sel.rows, warnings)
   const withTransform = !!input.transform && input.transform !== 'none'
-  let censored = 0
-  let dropped = 0
   const raw = groups.map((grp) => {
     const { values, notAnalysed } = usableNumbers(r.sel, v.index, grp.rows)
-    censored += notAnalysed.censored
     const t = transformValues(input.transform, basis, values)
-    dropped += t.dropped
     const people = participantsOfRows(r.snap, grp.rows)
     return { grp, xs: t.values, dropped: t.dropped, notAnalysed, people, withSummary: people >= k && t.values.length >= k }
   })
@@ -827,8 +884,8 @@ export function summarize(ws: Workspace, input: SelectionInput & { variable: str
       summary: x.withSummary ? descriptive(ws, describe(x.xs), v.quasiIdentifier) : `suppressed (fewer than ${k} values or participants, possibly none)`
     }
   })
-  censoredNote(ws, censored, warnings, v.header, 'notAnalysed.censored')
-  if (dropped >= k) warnings.push(`Some values of ${v.header} have no ${transformName(input.transform)} transform (e.g. zero or negative under a log) and were left out; see notAnalysed.noTransform.`)
+  censoredNote(v, warnings, 'notAnalysed.censored')
+  noTransformNote(input.transform, v.header, warnings, 'notAnalysed.noTransform')
   repeatedWarning(ws, r, r.sel.rows, warnings)
   return {
     variable: { key: v.key, header: v.header, unit: v.meta.unit.value, unitStatus: v.meta.unit.status },
@@ -863,24 +920,20 @@ export function compareGroups(ws: Workspace, input: SelectionInput & { variable:
   } else groups = groups.filter((gr) => !isSpecialGroup(gr.label))
   if (groups.length < 2) throw new ToolError(`Need at least two groups to compare; ${g.header} has ${groups.length} in this dataset version.`)
   repeatedWarning(ws, r, groups.flatMap((gr) => gr.rows), warnings)
-  const basis = numericColumn(r.sel, v.index)
-  noteTransform(input.transform, basis, warnings, v.header)
-  let censored = 0
-  let dropped = 0
+  const basis = transformBasis(ws, input.transform, numericColumn(r.sel, v.index))
+  noteTransform(ws, input.transform, basis, warnings, v.header)
   const data = groups.map((gr) => {
     const u = usableNumbers(r.sel, v.index, gr.rows)
-    censored += u.notAnalysed.censored
     const t = transformValues(input.transform, basis, u.values)
-    dropped += t.dropped
     return { label: gr.label, xs: t.values, people: participantsOfRows(r.snap, gr.rows) }
   })
   // The same message whether a group is empty or has a few values.
   const tooSmall = data.filter((d) => d.xs.length < Math.max(3, k) || d.people < k)
   if (tooSmall.length)
     throw new ToolError(`Group(s) ${tooSmall.map((d) => `"${d.label}"`).join(', ')} have fewer than ${Math.max(3, k)} usable values or fewer than ${k} participants (possibly none), so the comparison is suppressed. Choose other groups or broaden the selection.`)
-  // No per-group counts of censored or untransformable values are shown here, so their totals can be quoted.
-  if (censored) warnings.push(`${count(ws, censored)} censored value(s) of ${v.header} (e.g. "<0.5", below a detection limit) are not numbers and were left out, never replaced by their bound. Results may be biased upward when many values are censored.`)
-  if (dropped) warnings.push(`${count(ws, dropped)} value(s) of ${v.header} have no ${transformName(input.transform)} transform (e.g. zero or negative under a log) and were left out.`)
+  // Decided on the dataset version, not the selection, so the warnings say nothing about 0 versus a few.
+  censoredNote(v, warnings, 'no count here; use summarize')
+  noTransformNote(input.transform, v.header, warnings, '')
   const groupSummaries = data.map((d) => {
     const s = describe(d.xs)
     return { group: d.label, n: d.xs.length, mean: sig(s.mean), sd: sig(s.sd), median: sig(s.median), iqr: [sig(s.q1), sig(s.q3)], shapiroWilkP: pval(s.shapiro?.p) }
@@ -939,10 +992,12 @@ export function correlate(ws: Workspace, input: SelectionInput & { x: string; y:
   const k = K(ws)
   const warnings = [...r.warnings]
   const pr = pairedObservations(r.sel, xv.index, yv.index)
-  const fx = buildTransform(input.transformX ?? 'none', numericColumn(r.sel, xv.index))
-  const fy = buildTransform(input.transformY ?? 'none', numericColumn(r.sel, yv.index))
-  noteTransform(input.transformX, numericColumn(r.sel, xv.index), warnings, `x (${input.x})`)
-  noteTransform(input.transformY, numericColumn(r.sel, yv.index), warnings, `y (${input.y})`)
+  const bx = transformBasis(ws, input.transformX, numericColumn(r.sel, xv.index))
+  const by = transformBasis(ws, input.transformY, numericColumn(r.sel, yv.index))
+  const fx = buildTransform(input.transformX ?? 'none', bx)
+  const fy = buildTransform(input.transformY ?? 'none', by)
+  noteTransform(ws, input.transformX, bx, warnings, `x (${input.x})`)
+  noteTransform(ws, input.transformY, by, warnings, `y (${input.y})`)
   const x: number[] = []
   const y: number[] = []
   const rows: number[] = []
@@ -967,10 +1022,12 @@ export function correlate(ws: Workspace, input: SelectionInput & { x: string; y:
   const pairs = partition(
     ws,
     { complete: x.length, missingX: pr.missingX, missingY: pr.missingY, missingBoth: pr.missingBoth, censoredOrText: pr.unevaluable, qcExcluded: pr.qcExcluded, ...(withTransform ? { noTransform: untransformable } : {}) } as Record<string, number>,
-    { totalHidden: !isExact(selectionCounts(ws, r).rows), fixed: ['complete'] }
+    { totalHidden: !isExact(shapeOf(ws, r).rows), fixed: ['complete'] }
   )
-  if (untransformable >= k) warnings.push('Some pairs had a value with no defined transform (e.g. zero under a log) and were left out; see pairs.noTransform.')
-  if (pr.unevaluable >= k) warnings.push('Some pairs had a censored or text value in one variable and were left out; see pairs.censoredOrText.')
+  // Decided on the dataset version and the request, not the selection (see censoredNote).
+  if (withTransform) warnings.push('Pairs with a value that has no defined transform (e.g. zero under a log) are left out; see pairs.noTransform.')
+  if (xv.counts.censored + xv.counts.text + yv.counts.censored + yv.counts.text > 0)
+    warnings.push('One or both variables have censored or text values in this dataset version; pairs with such a value are left out (see pairs.censoredOrText).')
   const method = input.method ?? 'spearman'
   const c: Correlation | null = method === 'pearson' ? pearson(x, y) : method === 'kendall' ? kendall(x, y) : spearman(x, y)
   const fit = linearFit(x, y)
@@ -1059,7 +1116,7 @@ export function principalComponents(ws: Workspace, input: SelectionInput & { var
   // dropped + the complete rows of each group = the selection's rows, protected as one partition; the complete rows
   // are the groups' subtotal. Group warnings are collected only if the result gets that far.
   const grs = g ? groupRows(r, g, input.groupFrom ?? 'same_row', pin.rows, []) : [{ label: 'All selected', rows: pin.rows }]
-  const prot = protectNested([[pin.dropped], grs.map((gr) => gr.rows.length)], k, { totalHidden: !isExact(selectionCounts(ws, r).rows) })
+  const prot = protectNested([[pin.dropped], grs.map((gr) => gr.rows.length)], k, { totalHidden: !isExact(shapeOf(ws, r).rows) })
   const kept = { completeRows: prot.subtotals[1], droppedRows: prot.cells[0][0] }
   const ns = prot.cells[1]
   // Every variable is listed in a fixed order (counts below k sort as 0). A count is shown only when the number of
@@ -1094,11 +1151,20 @@ export function principalComponents(ws: Workspace, input: SelectionInput & { var
     groupRows(r, g, input.groupFrom ?? 'same_row', pin.rows, warnings)
     const idx = new Map(pin.rows.map((row, i) => [row, i]))
     // Scores are centred, so sum(n × mean) = 0 over groups: a group whose size is hidden must not show its means,
-    // or its size could be solved for.
+    // or its size could be solved for. Rows from pooled visits can be few people: suppress on participants too.
+    const shownMeans = grs.map((gr, gi) => isExact(ns[gi]) && gr.rows.length >= k && participantsOfRows(r.snap, gr.rows) >= k)
+    // For the same reason, a single group with means withheld could have them worked out from the others
+    // (mean = −sum(other n × mean) / n): then the means of the smallest group shown are withheld as well.
+    if (shownMeans.filter((x) => !x).length === 1 && shownMeans.some(Boolean)) {
+      let j = -1
+      shownMeans.forEach((ok, gi) => {
+        if (ok && (j < 0 || grs[gi].rows.length < grs[j].rows.length)) j = gi
+      })
+      shownMeans[j] = false
+    }
     groupMeans = grs.map((gr, gi) => {
+      if (!shownMeans[gi]) return { group: gr.label, n: ns[gi], meanScores: 'suppressed' }
       const n = gr.rows.length
-      // Rows from pooled visits can be few people: suppress on distinct participants too.
-      if (!isExact(ns[gi]) || n < k || participantsOfRows(r.snap, gr.rows) < k) return { group: gr.label, n: ns[gi], meanScores: 'suppressed' }
       const means = Array.from({ length: comps }, (_, c) => sig(gr.rows.reduce((s, row) => s + result.scores[idx.get(row)!][c], 0) / n, 3))
       return { group: gr.label, n: ns[gi], meanScores: Object.fromEntries(means.map((m, c) => [`PC${c + 1}`, m])) }
     })
@@ -1133,9 +1199,9 @@ export function changeBetweenVisits(ws: Workspace, input: SelectionInput & { var
     else if (info.visitId === toId) e.to = row
     byPid.set(info.participantId, e)
   }
-  const basis = numericColumn(r.sel, v.index)
+  const basis = transformBasis(ws, input.transform, numericColumn(r.sel, v.index))
   const f = buildTransform(input.transform ?? 'none', basis)
-  noteTransform(input.transform, basis, warnings, input.variable)
+  noteTransform(ws, input.transform, basis, warnings, input.variable)
   const withTransform = !!input.transform && input.transform !== 'none'
   const pairs: { row: number; a: number; b: number }[] = []
   const skipped = { onlyFrom: 0, onlyTo: 0, notUsable: 0, noTransform: 0 }
@@ -1163,30 +1229,17 @@ export function changeBetweenVisits(ws: Workspace, input: SelectionInput & { var
   const pairByRow = new Map(pairs.map((p) => [p.row, p]))
   const sizes = groups.map((gr) => gr.rows.length)
   const withStats = sizes.map((n) => n >= minPairs)
-  // The participants P split into: seen only at "from", only at "to", and at both; those seen at both split into not
-  // usable, no transform and each group's pairs. A group's pair count is the n behind its statistics, so it is never
-  // the part hidden. With the rows R shown, both sub-totals are known (2P − R and R − P), so each sub-partition is
-  // protected on its own; if either cannot be, R is hidden and the whole partition of P is protected instead.
+  // The participants P split into: seen only at "from", only at "to", and at both. Those counts are the selection's
+  // attendance patterns, shown exactly as get_cohort_counts shows them for the same selection (see selectionShape):
+  // all exact when each is at least k, otherwise all suppressed. Those seen at both split into not usable, no
+  // transform and each group's pairs, protected as a partition whose total is known when the patterns are shown.
+  // A group's pair count is the n behind its statistics, so it is never the part hidden.
+  const shape = shapeOf(ws, r)
   const oneParts = [skipped.onlyFrom, skipped.onlyTo]
   const bothParts = [skipped.notUsable, ...(withTransform ? [skipped.noTransform] : []), ...sizes]
   const bothFixed = [false, ...(withTransform ? [false] : []), ...withStats]
-  let hideRows = !isExact(selectionCounts(ws, r).rows)
-  let one: Cell[] = []
-  let both: Cell[] = []
-  if (!hideRows) {
-    const a = protectPartition(oneParts, k)
-    const b = protectPartition(bothParts, k, { fixed: bothFixed })
-    if (a.safe && b.safe) {
-      one = oneParts.map((n, i) => show(n, a.status[i], k))
-      both = bothParts.map((n, i) => show(n, b.status[i], k))
-    } else hideRows = true
-  }
-  if (hideRows) {
-    const all = [...oneParts, ...bothParts]
-    const cells = protectList(all, k, { fixed: [false, false, ...bothFixed] })
-    one = cells.slice(0, 2)
-    both = cells.slice(2)
-  }
+  const one: Cell[] = oneParts.map((n) => (shape.clean ? n : isExact(shape.participants) ? SUPPRESSED : primary(n, k)))
+  const both = protectList(bothParts, k, { fixed: bothFixed, totalHidden: !shape.clean })
   const offset = withTransform ? 2 : 1
   const out = groups.map((gr, gi) => {
     const ps = gr.rows.map((row) => pairByRow.get(row)!)
@@ -1214,7 +1267,7 @@ export function changeBetweenVisits(ws: Workspace, input: SelectionInput & { var
     transform: input.transform ?? 'none',
     change: `"${input.to}" minus "${input.from}"`,
     groupBy: g ? { key: g.key, header: g.header, from: input.groupFrom ?? 'participant' } : null,
-    selection: selectionInfo(ws, r, hideRows),
+    selection: selectionInfo(ws, r),
     participantsWithOnlyFrom: one[0],
     participantsWithOnlyTo: one[1],
     // A missing, censored, text or QC-excluded value at either visit.
@@ -1227,35 +1280,80 @@ export function changeBetweenVisits(ws: Workspace, input: SelectionInput & { var
 
 const FLAG_STATUSES = ['legend_exact', 'legend_tentative', 'needs_review', 'unresolved', 'curator_confirmed', 'curator_rejected'] as const
 
+/**
+ * Counts of observations that can come from fewer participants than observations (several variables, or several
+ * visits). Each is shown only when at least k participants contribute; otherwise it is "suppressed", exactly as it
+ * would be with no participant at all. When one participant contributes at most one observation (one variable at one
+ * visit), the count is the participants and is protected as a partition instead. With `complement`, if exactly one
+ * count in the list is hidden, the smallest one shown is hidden as well, so that a total elsewhere cannot give it back.
+ */
+function byPeople(ws: Workspace, items: { n: number; people: number }[], onePerParticipant: boolean, complement: boolean): Cell[] {
+  const k = K(ws)
+  if (onePerParticipant) return complement ? protectList(items.map((x) => x.n), k, { totalHidden: true }) : items.map((x) => count(ws, x.n))
+  const out: Cell[] = items.map((x) => (k > 1 && x.people < k ? SUPPRESSED : x.n))
+  if (complement && out.filter((c) => !isExact(c)).length === 1) {
+    let j = -1
+    out.forEach((c, i) => {
+      if (isExact(c) && (j < 0 || items[i].n < items[j].n)) j = i
+    })
+    if (j >= 0) out[j] = SUPPRESSED
+  }
+  return out
+}
+
+/** Observations of some variables in some rows that satisfy `test`, and the participants they come from. */
+function obsAndPeople(snap: DatasetSnapshot, rows: number[], test: (row: number) => boolean) {
+  const people = new Set<string>()
+  let n = 0
+  for (const row of rows)
+    if (test(row)) {
+      n++
+      people.add(snap.rows[row].participantId)
+    }
+  return { n, people: people.size }
+}
+
 export function qcOverview(ws: Workspace, input: SelectionInput & { variables?: string[] }) {
   const r = resolveSelection(ws, input)
   const { snap, sel } = r
-  const k = K(ws)
   const vars = input.variables?.length ? input.variables.map((ref) => resolveVariable(snap, ref)) : snap.variables.filter((v) => v.role === 'measure')
   const impact = qcImpact(snap, sel.rows, vars.map((v) => v.index), [...QC_CATEGORIES], sel.ctx.flagIndex)
-  const inSel = new Set(sel.rows)
+  const singleVisit = selectedVisits(r).length <= 1
+  const flaggedRows = new Set(snap.flags.filter((f) => f.category && f.status !== 'curator_rejected').map((f) => `${f.row}:${f.variable}`))
   // Sorted with counts below k treated as 0, so the order says nothing about them.
   const top = vars
     .map((v, i) => {
-      const c = countsFor(sel, v.index)
-      const flagged = snap.flags.filter((f) => f.variable === v.index && f.category && inSel.has(f.row)).length
-      return { i, key: v.key, header: v.header, flagged, missing: c.missing, censored: c.censored, text: c.text, qcExcluded: c.qcExcluded }
+      const obs = (test: (o: ReturnType<typeof getObservation>) => boolean) => obsAndPeople(snap, sel.rows, (row) => test(getObservation(sel.ctx, row, v.index)))
+      const flagged = obsAndPeople(snap, sel.rows, (row) => flaggedRows.has(`${row}:${v.index}`))
+      const missing = obs((o) => o.value.k === 'missing')
+      const qcExcluded = obs((o) => o.value.k !== 'missing' && o.qcExcludedBy.length > 0)
+      const censored = obs((o) => o.value.k === 'censored' && !o.qcExcludedBy.length)
+      const text = obs((o) => o.value.k === 'text' && !o.qcExcludedBy.length)
+      return { i, key: v.key, header: v.header, flagged, missing, censored, text, qcExcluded }
     })
-    .sort((a, b) => sortKey(ws, b.flagged) - sortKey(ws, a.flagged) || sortKey(ws, b.missing) - sortKey(ws, a.missing) || a.i - b.i)
+    .sort((a, b) => sortKey(ws, b.flagged.people) - sortKey(ws, a.flagged.people) || sortKey(ws, b.missing.people) - sortKey(ws, a.missing.people) || a.i - b.i)
     .slice(0, 20)
-  // Flagged and QC-excluded counts add up, over the variables, to the category totals below; each column is
-  // protected as a partition. Missing, censored and text are not parts of any total shown here.
-  const flaggedCol = protectList(top.map((x) => x.flagged), k)
-  const excludedCol = protectList(top.map((x) => x.qcExcluded), k)
-  const perVar = top.map((x, j) => ({ key: x.key, header: x.header, flagged: flaggedCol[j], missing: count(ws, x.missing), censored: count(ws, x.censored), text: count(ws, x.text), qcExcluded: excludedCol[j] }))
+  // Each column counts observations of one variable: one per participant with one visit, possibly several with more.
+  // Flagged and QC-excluded counts add up, over the variables, to totals that the categories below come close to,
+  // so a lone hidden count in those columns is protected by hiding another.
+  const col = (pick: (x: (typeof top)[number]) => { n: number; people: number }, complement: boolean) => byPeople(ws, top.map(pick), singleVisit, complement)
+  const flaggedCol = col((x) => x.flagged, true)
+  const excludedCol = col((x) => x.qcExcluded, true)
+  const missingCol = col((x) => x.missing, false)
+  const censoredCol = col((x) => x.censored, false)
+  const textCol = col((x) => x.text, false)
+  const perVar = top.map((x, j) => ({ key: x.key, header: x.header, flagged: flaggedCol[j], missing: missingCol[j], censored: censoredCol[j], text: textCol[j], qcExcluded: excludedCol[j] }))
   const statusCounts = Object.fromEntries(FLAG_STATUSES.map((s) => [s, 0])) as Record<string, number>
   for (const f of snap.flags) if (f.category) statusCounts[f.status] = (statusCounts[f.status] ?? 0) + 1
-  const obsCells = partition(ws, Object.fromEntries(Object.entries(impact).map(([cat, x]) => [cat, x.observations])) as Record<string, number>)
+  // A category's observations span variables (and visits), so one participant can contribute many: they are shown
+  // only when at least k participants contribute, and otherwise look exactly as they would for none.
+  const cats = Object.entries(impact)
+  const obsCells = byPeople(ws, cats.map(([, x]) => ({ n: x.observations, people: x.participants })), false, true)
   return {
     selection: selectionInfo(ws, r),
     policy: `Excluded categories: ${r.spec.qc.exclude.map((c) => QC_CATEGORY_LABELS[c]).join(', ') || 'none'}. Flagged values in other categories are included in analyses.`,
     byCategory: Object.fromEntries(
-      Object.entries(impact).map(([cat, x]) => [x.label, { observations: obsCells[cat], participants: count(ws, x.participants), excludedNow: r.spec.qc.exclude.includes(cat as QcCategory) }])
+      cats.map(([cat, x], i) => [x.label, { observations: obsCells[i], participants: count(ws, x.participants), excludedNow: r.spec.qc.exclude.includes(cat as QcCategory) }])
     ),
     flagStatus: partition(ws, statusCounts),
     statusMeaning: {

@@ -4,11 +4,11 @@
 // apart from a cell of one to k − 1 people.
 //
 // Complementary (secondary) suppression: when a result reports a total together with its parts, hiding one small part
-// is not enough, because it equals the total minus the others. protectPartition decides which parts to hide so that
-// no hidden part has only one possible value given the total and the other parts. It treats the total as known even
-// when it is not printed, because it can usually be found elsewhere.
+// is not enough, because it equals the total minus the others. protectPartition decides which parts to hide. It
+// treats the total as known even when it is not printed, because it can usually be found elsewhere, and it assumes
+// the reader knows this rule.
 
-/** How one count is shown: as is, as "<k", or as "suppressed" (hidden to protect another count; any value). */
+/** How one count is shown: as is, as "<k", or as "suppressed" (hidden; any value). */
 export type CellStatus = 'exact' | 'small' | 'hidden'
 
 /** A count as it leaves the server. */
@@ -30,77 +30,72 @@ export const isExact = (c: Cell): c is number => typeof c === 'number'
 export interface PartitionOptions {
   /**
    * The total is itself not shown exactly. Then the parts must not all be exact, or adding them up would give it
-   * back: the smallest part is hidden.
+   * back: the smallest part (with its ties) is hidden.
    */
   totalHidden?: boolean
-  /** Parts that other numbers in the same result already reveal (an n behind a test): never chosen for hiding. */
+  /** Parts that other numbers in the same result already reveal (an n behind a test): never hidden. */
   fixed?: boolean[]
 }
 
 /**
- * Which parts of a partition (parts that add up to a total) to show, show as "<k" or hide.
+ * Which parts of a partition (parts that add up to a total) to show.
  *
- * 1. Every part below k is "small" ("<k").
- * 2. If the total is below k, every part is too, and the total is itself "<k": nothing more is needed.
- * 3. If the total is hidden, at least one part is hidden.
- * 4. Otherwise the total is treated as known. The small parts are safe as "<k" only if at least two of them are
- *    small and their sum, which a reader can work out, is neither 0 nor m·(k − 1) (either would pin every one of
- *    them). If they are not safe, the smallest exact parts are hidden one at a time, and every hidden part in this
- *    partition, small or not, is shown as "suppressed", until at least two are hidden and their sum S satisfies
- *    0 < S < m·U, where U is the smallest non-fixed part still shown (a reader who knows this rule knows the hidden
- *    parts are at most U).
- *    With that, each hidden part could still take at least two values.
+ * The hidden set H is chosen from the values alone, never from their positions:
+ * 1. H starts as every part below k. If there is none, nothing is hidden.
+ * 2. If the total is below k, every part is too: all are "<k" (the total is "<k" as well).
+ * 3. If the total is hidden, H as in 1 is enough; if it is empty, the smallest value (with every part equal to it)
+ *    is hidden.
+ * 4. Otherwise, while H has fewer than two parts or all its values are equal, the next smallest value (with every
+ *    part equal to it) is added.
+ * Every hidden part in a partition is shown with the same marker: "<k" when all hidden values are below k (with one
+ * more condition when rule 4 cannot be met, see render), otherwise "suppressed". Since the choice depends only on
+ * values, any reordering of the hidden values among the hidden parts gives the same output, so a reader who knows
+ * this rule still cannot tell which hidden part holds which value; rule 4 makes sure there are at least two different
+ * values to choose from.
  *
- * It returns the status of each part and whether the partition is safe. It can be unsafe only when the parts that
- * may be hidden run out: then every one of them is hidden, and the caller must hide the total or accept it. With
- * fixed parts this happens when the others add up to 0 (an n equal to its total shows that nothing else is there),
- * or when only one part may be hidden.
+ * `safe` is false when the parts that may be hidden run out before rule 4 is met: every non-fixed part is then hidden
+ * and they are all equal, or there is only one. Other vectors are still shown the same way, except when the hidden
+ * parts are one part or all 0 next to fixed parts (an n equal to its total shows that nothing else is there).
  */
 export function protectPartition(values: number[], k: number, opts: PartitionOptions = {}): { status: CellStatus[]; safe: boolean } {
-  const n = values.length
   const fixed = opts.fixed ?? []
-  if (k <= 1 || n === 0) return { status: values.map(() => 'exact'), safe: true }
-  const status: CellStatus[] = values.map((v, i) => (v < k && !fixed[i] ? 'small' : 'exact'))
-  const suppressed = () => status.flatMap((s, i) => (s === 'exact' ? [] : [i]))
-  const smallestExact = () => {
-    let best = -1
-    for (let i = 0; i < n; i++) if (status[i] === 'exact' && !fixed[i] && (best < 0 || values[i] < values[best])) best = i
-    return best
-  }
-  if (opts.totalHidden) {
-    if (suppressed().length === 0) {
-      const j = smallestExact()
-      if (j < 0) return { status, safe: false }
-      status[j] = 'hidden'
-    }
-    return { status, safe: true }
+  const exactAll = (): { status: CellStatus[]; safe: boolean } => ({ status: values.map(() => 'exact'), safe: true })
+  if (k <= 1) return exactAll()
+  const free = values.flatMap((_, i) => (fixed[i] ? [] : [i]))
+  const H = new Set(free.filter((i) => values[i] < k))
+  if (H.size === 0 && !opts.totalHidden) return exactAll()
+  const render = (safe: boolean) => {
+    // "<k" when it is true of every hidden part. If the rule could not be met (the hidden parts are all equal), "<k"
+    // is used only while their sum leaves room for unequal values below k, which the rule would show the same way;
+    // otherwise "suppressed", which unequal values with one of k or more would also give (two parts of 2 under "<3"
+    // with a total of 4 would be pinned).
+    const hv = [...H].map((i) => values[i])
+    const allSmall = hv.every((v) => v < k)
+    const marker: CellStatus = allSmall && (safe || hv.reduce((a, b) => a + b, 0) < hv.length * (k - 1)) ? 'small' : 'hidden'
+    return { status: values.map((_, i) => (H.has(i) ? marker : 'exact')), safe }
   }
   const total = values.reduce((a, b) => a + b, 0)
-  if (total < k) return { status: values.map((_, i) => (fixed[i] ? 'exact' : 'small')), safe: true }
-  let s = suppressed()
-  if (s.length === 0) return { status, safe: true }
-  const sum = (ix: number[]) => ix.reduce((a, i) => a + values[i], 0)
-  // Rule 4, first case: small parts only, each known to lie in 0..k-1.
-  const S0 = sum(s)
-  if (s.length >= 2 && S0 > 0 && S0 < s.length * (k - 1)) return { status, safe: true }
-  // Second case: hide more, and show every hidden part the same way.
-  const safeUniform = () => {
-    const m = s.length
-    if (m < 2) return false
-    const S = sum(s)
-    // Parts that were never candidates (fixed) say nothing about the hidden ones.
-    const shown = values.filter((_, i) => status[i] === 'exact' && !fixed[i])
-    const U = shown.length ? Math.min(...shown) : Infinity
-    return S > 0 && S < m * U
+  if (total < k) {
+    for (const i of free) H.add(i)
+    return render(true)
   }
-  while (!safeUniform()) {
-    const j = smallestExact()
-    if (j < 0) break
-    status[j] = 'hidden'
-    s = suppressed()
+  const addNextValue = () => {
+    const rest = free.filter((i) => !H.has(i))
+    if (!rest.length) return false
+    const v = Math.min(...rest.map((i) => values[i]))
+    for (const i of rest) if (values[i] === v) H.add(i)
+    return true
   }
-  for (const i of s) status[i] = 'hidden'
-  return { status, safe: safeUniform() }
+  if (opts.totalHidden) {
+    if (H.size === 0 && !addNextValue()) return render(false)
+    return render(true)
+  }
+  // Rule 1 adds every part below k at once, so H is already closed under ties below k.
+  for (;;) {
+    const vals = [...H].map((i) => values[i])
+    if (H.size >= 2 && new Set(vals).size >= 2) return render(true)
+    if (!addNextValue()) return render(false)
+  }
 }
 
 /** protectPartition over a record of counts; returns the counts as shown. */
@@ -118,8 +113,23 @@ export function protectList(values: number[], k: number, opts: PartitionOptions 
 }
 
 /**
+ * A sum of some parts of a protected partition, as shown. It is exact when it can be worked out from what is shown
+ * anyway: when every part in it is shown, or when the total is shown and it holds every hidden part. A worked-out sum
+ * below k is still shown as "<k". Otherwise it is "<k" when the total is "<k", and "suppressed" in every other case
+ * (a "<k" there could narrow down a hidden part).
+ */
+export function partSum(values: number[], shown: Cell[], include: boolean[], total: Cell, k: number): Cell {
+  const sum = values.reduce((a, v, i) => a + (include[i] ? v : 0), 0)
+  const hidden = shown.flatMap((c, i) => (isExact(c) ? [] : [i]))
+  if (hidden.every((i) => !include[i])) return primary(sum, k)
+  if (isExact(total) && hidden.every((i) => include[i])) return primary(sum, k)
+  if (total === `<${k}`) return total
+  return SUPPRESSED
+}
+
+/**
  * The range of values a reader could still give each hidden or "<k" part, from the total and the parts shown,
- * reading "<k" as 0..k−1 and "suppressed" as 0..U (U the smallest non-fixed part shown, or the total). With one
+ * reading "<k" as 0..k−1 and "suppressed" as 0..U−1 (U the smallest non-fixed part shown) and at most the total. With one
  * equation and a box for each unknown, this interval is exact: every integer in it is possible. Used by the tests to
  * check that no hidden part is pinned to one value.
  */
@@ -128,7 +138,8 @@ export function feasibleRanges(shown: Cell[], total: number, k: number, fixed: b
   const exactSum = shown.reduce<number>((a, c) => a + (isExact(c) ? c : 0), 0)
   const exacts = shown.filter((c, i): c is number => isExact(c) && !fixed[i])
   const S = total - exactSum
-  const U = Math.min(exacts.length ? Math.min(...exacts) : Infinity, S)
+  // Hidden parts are smaller than every non-fixed part shown (ties are hidden together).
+  const U = Math.min(exacts.length ? Math.min(...exacts) - 1 : Infinity, S)
   const hi = (i: number) => (shown[i] === SUPPRESSED ? U : k - 1)
   const sumHi = hiddenIx.reduce((a, i) => a + hi(i), 0)
   return new Map(hiddenIx.map((i) => [i, [Math.max(0, S - (sumHi - hi(i))), Math.min(hi(i), S)] as [number, number]]))
@@ -158,8 +169,41 @@ export function protectNested(groups: number[][], k: number, opts: { totalHidden
   const subtotals = groups.map((_, i): Cell => {
     if (allExact[i]) return sums[i]
     if (k > 1 && total < k) return `<${k}`
-    if (!opts.totalHidden && notExact === 1) return sums[i]
+    if (!opts.totalHidden && notExact === 1) return primary(sums[i], k)
     return SUPPRESSED
   })
   return { cells, subtotals }
+}
+
+/**
+ * What a reader who knows protectPartition can still say about each hidden part: every value it takes in some
+ * vector that has the same total and the same visible parts and that protectPartition would show in exactly the same
+ * way. Brute force over the hidden values (each at most `maxValue`), so only for small sums, in tests. Fixed parts
+ * are visible to the reader and kept as they are.
+ */
+export function ruleAwareValues(values: number[], k: number, opts: PartitionOptions = {}, maxValue = Infinity): Map<number, Set<number>> {
+  const display = (vs: number[]) => {
+    const { status } = protectPartition(vs, k, opts)
+    return vs.map((v, i) => show(v, status[i], k))
+  }
+  const seen = display(values)
+  const hidden = seen.flatMap((c, i) => (isExact(c) ? [] : [i]))
+  const S = hidden.reduce((a, i) => a + values[i], 0)
+  const out = new Map<number, Set<number>>(hidden.map((i) => [i, new Set<number>()]))
+  const cand = [...values]
+  const key = JSON.stringify(seen)
+  const rec = (d: number, left: number) => {
+    if (d === hidden.length - 1) {
+      if (left > maxValue) return
+      cand[hidden[d]] = left
+      if (JSON.stringify(display(cand)) === key) hidden.forEach((i) => out.get(i)!.add(cand[i]))
+      return
+    }
+    for (let v = 0; v <= Math.min(left, maxValue); v++) {
+      cand[hidden[d]] = v
+      rec(d + 1, left - v)
+    }
+  }
+  if (hidden.length) rec(0, S)
+  return out
 }

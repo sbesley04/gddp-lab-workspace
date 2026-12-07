@@ -95,7 +95,9 @@ returned as "<${policy.minCellSize}": "<${policy.minCellSize}" can mean none. Gr
 category, group and visit is listed whether or not the selection has any rows in it. Where a result gives a total and
 its parts, a further count may be shown as "suppressed" so that a small one cannot be worked out by subtraction;
 "suppressed" can be any value, large or small, and a group's observations or participants may be "suppressed" for
-that reason while its analysed n is shown. Censored values and text codes are named only when at least
+that reason while its analysed n is shown. A selection of fewer than ${policy.minCellSize} participants is answered as if it
+were empty. With several visits, rows and per-visit participants are "suppressed" unless every attendance pattern
+holds at least ${policy.minCellSize} participants; select one visit to see its participants. Censored values and text codes are named only when at least
 ${policy.minCellSize} participants have them, and group labels only when at least ${policy.minCellSize} participants in the dataset have
 them; the rest are counted under "other". Minimum and maximum are
 ${policy.showExtremes ? 'returned, except for variables a curator marked as quasi-identifiers' : 'withheld for every variable, because they are individual values'}.

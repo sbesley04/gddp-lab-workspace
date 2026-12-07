@@ -485,3 +485,9 @@ pre.preview { margin: 0; padding: 12px 14px; font-family: var(--mono); font-size
 .tour-dots span.on { background: var(--accent); width: 16px; }
 table.data th.sticky2, table.data td.sticky2 { left: 140px; box-shadow: 1px 0 0 var(--hairline-strong); }
 table.data td.cell { overflow: hidden; text-overflow: ellipsis; }
+
+/* A heading-sized control that opens something (e.g. a board card), styled as text but focusable. */
+.link-button { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; text-align: left; }
+.link-button:hover { color: var(--accent); }
+/* A table value that opens the inspector: looks like the cell text, reachable with Tab. */
+.cell-btn { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; cursor: pointer; text-align: inherit; width: 100%; display: inline-flex; align-items: center; justify-content: flex-end; }

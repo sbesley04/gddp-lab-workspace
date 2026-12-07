@@ -58,6 +58,8 @@ interface State {
   qcExclude: QcCategory[]
   chart: ChartConfig
   highlight: number[] // row indexes (linked brushing)
+  /** Row under the pointer in an observation table: enlarged on the chart, never treated as a selection. */
+  hover: number | null
   inspected: { row: number; variable: number | null } | null
   participantDrawer: string | null
   importOpen: boolean
@@ -79,6 +81,7 @@ interface State {
   setVisits: (v: string[] | 'all') => void
   setChart: (c: Partial<ChartConfig>) => void
   setHighlight: (rows: number[]) => void
+  setHover: (row: number | null) => void
   inspect: (i: { row: number; variable: number | null } | null) => void
   openParticipant: (pid: string | null) => void
   setImportOpen: (b: boolean) => void
@@ -118,6 +121,7 @@ export const useStore = create<State>((set, get) => ({
   qcExclude: [...DEFAULT_QC_POLICY.exclude],
   chart: defaultChart(),
   highlight: [],
+  hover: null,
   inspected: null,
   participantDrawer: null,
   importOpen: false,
@@ -129,7 +133,7 @@ export const useStore = create<State>((set, get) => ({
 
   setPage: (page) => set({ page }),
   setProject: async (project) => {
-    set({ project, snapshot: null, versionId: null, asOf: null, viewContext: null, filter: emptyFilter(), qcExclude: [...DEFAULT_QC_POLICY.exclude], visitIds: 'all', chart: defaultChart(), highlight: [], inspected: null })
+    set({ project, snapshot: null, versionId: null, asOf: null, viewContext: null, filter: emptyFilter(), qcExclude: [...DEFAULT_QC_POLICY.exclude], visitIds: 'all', chart: defaultChart(), highlight: [], hover: null, inspected: null })
     if (project?.versions[0]) await get().loadVersion(project.versions[0].id)
   },
   refreshProject: async () => {
@@ -149,7 +153,7 @@ export const useStore = create<State>((set, get) => ({
         snapshot = { ...prev, metadataVersion: c.metadataVersion, variables: c.variables, flags: c.flags }
       } else snapshot = await call<DatasetSnapshot>('data:snapshot', { datasetVersionId: id, asOf })
       const chart = sameVersion ? get().chart : { ...defaultChart(), ...pickDefaults(snapshot) }
-      set({ snapshot, versionId: id, asOf, chart, ...(sameVersion ? {} : { filter: emptyFilter(), visitIds: 'all' as const, highlight: [], inspected: null }) })
+      set({ snapshot, versionId: id, asOf, chart, ...(sameVersion ? {} : { filter: emptyFilter(), visitIds: 'all' as const, highlight: [], hover: null, inspected: null }) })
     } finally {
       set({ loading: false })
     }
@@ -159,11 +163,12 @@ export const useStore = create<State>((set, get) => ({
     if (versionId) await get().loadVersion(versionId, asOf)
     await get().refreshProject()
   },
-  setFilter: (filter) => set({ filter, highlight: [] }),
+  setFilter: (filter) => set({ filter, highlight: [], hover: null }),
   setQcExclude: (qcExclude) => set({ qcExclude }),
   setVisits: (visitIds) => set({ visitIds }),
   setChart: (c) => set({ chart: { ...get().chart, ...c } }),
   setHighlight: (highlight) => set({ highlight }),
+  setHover: (hover) => set({ hover }),
   inspect: (inspected) => set({ inspected }),
   openParticipant: (participantDrawer) => set({ participantDrawer }),
   setImportOpen: (importOpen) => set({ importOpen }),

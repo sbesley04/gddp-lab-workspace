@@ -28,7 +28,8 @@ interface Props {
 export function DataTable({ sel, columns, rows, maxHeight = 420, testId }: Props) {
   const snapshot = sel.ctx.snapshot
   const highlight = useStore((s) => s.highlight)
-  const setHighlight = useStore((s) => s.setHighlight)
+  const hover = useStore((s) => s.hover)
+  const setHover = useStore((s) => s.setHover)
   const inspect = useStore((s) => s.inspect)
   const inspected = useStore((s) => s.inspected)
   const openParticipant = useStore((s) => s.openParticipant)
@@ -143,7 +144,7 @@ export function DataTable({ sel, columns, rows, maxHeight = 420, testId }: Props
               const r = ordered[it.index]
               const row = snapshot.rows[r]
               return (
-                <tr key={r} className={hl.has(r) ? 'hl' : ''} onMouseEnter={() => highlight.length <= 1 && setHighlight([r])} onMouseLeave={() => highlight.length <= 1 && setHighlight([])}>
+                <tr key={r} className={hl.has(r) || hover === r ? 'hl' : ''} onMouseEnter={() => setHover(r)} onMouseLeave={() => setHover(null)}>
                   <td className="sticky">
                     <button className="btn ghost sm" style={{ height: 22, padding: '0 6px', fontWeight: 650 }} onClick={() => openParticipant(row.participantId)} title="Open participant detail">
                       {row.participantId}

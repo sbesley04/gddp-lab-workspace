@@ -131,7 +131,7 @@ export function Measurements() {
             </div>
             <div className="small muted" style={{ marginTop: 8 }}>{list.length} shown</div>
           </div>
-          {current ? <VariableEditor key={current.key + snapshot.metadataVersion} v={current} onDirty={setDirty} /> : <div className="paper empty">Select a measure.</div>}
+          {current ? <VariableEditor key={current.key} v={current} onDirty={setDirty} /> : <div className="paper empty">Select a measure.</div>}
         </div>
       </div>
     </>
@@ -362,6 +362,22 @@ function MetadataForm({ v, disabled, onSaved, onDirty }: { v: VariableInfo; disa
   const [draft, setDraft] = useState<Draft>(initial)
   const [reason, setReason] = useState('')
   const [saving, setSaving] = useState(false)
+  // Any curation edit (a checkbox below, another field, a save) brings new saved values. Follow them for fields the
+  // user has not edited, and keep every pending edit, so a draft is never lost to an unrelated change.
+  const prevInitial = useRef(initial)
+  useEffect(() => {
+    const prev = prevInitial.current
+    prevInitial.current = initial
+    if (prev === initial) return
+    setDraft((d) => {
+      const next = { ...d }
+      for (const { f } of FIELDS) {
+        const pending = d[f].value !== prev[f].value || d[f].status !== prev[f].status
+        if (!pending) next[f] = initial[f]
+      }
+      return next
+    })
+  }, [initial])
   const changed = FIELDS.filter(({ f }) => {
     const a = draft[f]
     const b = initial[f]
@@ -378,13 +394,24 @@ function MetadataForm({ v, disabled, onSaved, onDirty }: { v: VariableInfo; disa
     })
   const save = async () => {
     setSaving(true)
+    let saved = 0
     try {
-      for (const { f } of changed)
+      for (const { f } of changed) {
         await call('curation:editMeta', { datasetVersionId: snapshot.datasetVersionId, varKey: v.key, field: f, value: draft[f].value.trim() || null, status: draft[f].status, reason: reason.trim() || null })
+        saved++
+      }
       toast('success', `Saved ${changed.length} field(s) as new revisions.`)
-      onDirty(0)
-      await useStore.getState().reloadSnapshot()
-      onSaved()
+      setReason('')
+    } catch (e) {
+      toast('error', saved ? `Saved ${saved} of ${changed.length} field(s); the rest were not saved. ${errorText(e)}` : errorText(e))
+    }
+    // Reload after a partial failure too: fields already saved then match the stored values and drop out of the
+    // draft, so trying again cannot write them twice.
+    try {
+      if (saved) {
+        await useStore.getState().reloadSnapshot()
+        onSaved()
+      }
     } catch (e) {
       toast('error', errorText(e))
     } finally {

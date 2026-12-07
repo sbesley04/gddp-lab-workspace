@@ -234,7 +234,7 @@ function ChartToolbar({ chartRef, name, brush, setBrush, showX, scales, minimal 
         data-testid="analyze"
         title="Best-fit lines, confidence intervals and tests — computed only when you ask"
       >
-        <Calculator size={14} /> Analyze
+        <Calculator size={14} /> Analyse
       </button>}
       <Popover.Root onOpenChange={(open) => { if (open) loadRegister() }}>
         <Popover.Trigger asChild>
@@ -342,6 +342,7 @@ function DistributionView({ measure, group }: { measure: VariableInfo; group: Va
   const chart = useFullChart()
   const setChart = useStore((s) => s.setChart)
   const highlight = useStore((s) => s.highlight)
+  const hover = useStore((s) => s.hover)
   const qc = useStore((s) => s.qcExclude)
   const inspect = useStore((s) => s.inspect)
   const statsOpen = useStore((s) => s.statsOpen)
@@ -355,7 +356,7 @@ function DistributionView({ measure, group }: { measure: VariableInfo; group: Va
   const shown = useMemo(() => transformedVariable(measure, tf), [measure, tf])
   const data = useMemo(() => distributionData(sel, measure.index, group?.index ?? null, scale, { transform: tf, colorVar: hist ? null : colorVar?.index ?? null }), [sel, measure, group, scale, tf, colorVar, hist])
   const hl = useMemo(() => new Set(highlight), [highlight])
-  const built = useMemo(() => (hist ? histogramOption : distributionOption)(data, shown, group, chart, { dark, highlight: hl, subtitle: contextLine(sel, qc), colorTitle: colorVar ? label(colorVar) : null }), [data, shown, group, chart, dark, hl, sel, qc, colorVar, hist])
+  const built = useMemo(() => (hist ? histogramOption : distributionOption)(data, shown, group, chart, { dark, highlight: hl, hover, subtitle: contextLine(sel, qc), colorTitle: colorVar ? label(colorVar) : null }), [data, shown, group, chart, dark, hl, hover, sel, qc, colorVar, hist])
 
   return (
     <div className="stack">
@@ -411,6 +412,7 @@ function ScatterView({ x, y }: { x: VariableInfo; y: VariableInfo }) {
   const chart = useFullChart()
   const setChart = useStore((s) => s.setChart)
   const highlight = useStore((s) => s.highlight)
+  const hover = useStore((s) => s.hover)
   const setHighlight = useStore((s) => s.setHighlight)
   const qc = useStore((s) => s.qcExclude)
   const inspect = useStore((s) => s.inspect)
@@ -425,7 +427,7 @@ function ScatterView({ x, y }: { x: VariableInfo; y: VariableInfo }) {
   const ys = useMemo(() => transformedVariable(y, ty), [y, ty])
   const data = useMemo(() => scatterData(sel, x.index, y.index, chart.xScale, chart.yScale, { transformX: tx, transformY: ty, colorVar: colorVar?.index ?? null }), [sel, x, y, chart.xScale, chart.yScale, tx, ty, colorVar])
   const hl = useMemo(() => new Set(highlight), [highlight])
-  const built = useMemo(() => scatterOption(data, xs, ys, chart, { dark, highlight: hl, subtitle: contextLine(sel, qc), colorTitle: colorVar ? label(colorVar) : null }), [data, xs, ys, chart, dark, hl, sel, qc, colorVar])
+  const built = useMemo(() => scatterOption(data, xs, ys, chart, { dark, highlight: hl, hover, subtitle: contextLine(sel, qc), colorTitle: colorVar ? label(colorVar) : null }), [data, xs, ys, chart, dark, hl, hover, sel, qc, colorVar])
   const drawn = useMemo(() => (built.option as any).series[0].data as { row: number }[], [built])
 
   const pairedRows = data.points.map((p) => p.row)
@@ -438,7 +440,7 @@ function ScatterView({ x, y }: { x: VariableInfo; y: VariableInfo }) {
             showX
             name={`${label(ys)} vs ${label(xs)}`}
             brush={brush}
-            setBrush={(b) => { setBrushState(b); ref.current?.setBrush(b); if (!b) setHighlight([]) }}
+            setBrush={(b) => { setBrushState(b); if (!b) setHighlight([]) }}
             scales={{ x: { value: chart.xScale, disabled: data.logValidX ? null : 'No positive values' }, y: { value: chart.yScale, disabled: data.logValidY ? null : 'No positive values' } }}
           />
           {data.points.length === 0 && data.hidden.length === 0 ? (
@@ -447,6 +449,7 @@ function ScatterView({ x, y }: { x: VariableInfo; y: VariableInfo }) {
             <EChart
               ref={ref}
               option={built.option}
+              brush={brush}
               height={CHART_HEIGHT}
               ariaLabel={`Scatterplot of ${label(y)} against ${label(x)}`}
               onPointClick={(d) => d?.row !== undefined && inspect({ row: d.row, variable: y.index })}
@@ -479,10 +482,10 @@ function ScatterView({ x, y }: { x: VariableInfo; y: VariableInfo }) {
       <Collapsible
         id="observations"
         title="Paired observations"
-        meta={`${data.points.length} complete pairs${highlight.length > 1 ? ` · ${highlight.length} highlighted` : ''}`}
-        actions={highlight.length > 1 ? <button className="btn sm" onClick={() => setHighlight([])}>Clear highlight</button> : null}
+        meta={`${data.points.length} complete pairs${highlight.length > 0 ? ` · ${highlight.length} highlighted` : ''}`}
+        actions={highlight.length > 0 ? <button className="btn sm" onClick={() => setHighlight([])}>Clear highlight</button> : null}
       >
-        <DataTable sel={sel} columns={[x, y]} rows={highlight.length > 1 ? pairedRows.filter((r) => hl.has(r)) : sel.rows} testId="paired-table" />
+        <DataTable sel={sel} columns={[x, y]} rows={highlight.length > 0 ? pairedRows.filter((r) => hl.has(r)) : sel.rows} testId="paired-table" />
       </Collapsible>
     </div>
   )
@@ -628,6 +631,7 @@ function HeatmapView() {
 function PcaView() {
   const chart = useFullChart()
   const highlight = useStore((s) => s.highlight)
+  const hover = useStore((s) => s.hover)
   const qc = useStore((s) => s.qcExclude)
   const inspect = useStore((s) => s.inspect)
   const sel = useSelection()!
@@ -645,7 +649,7 @@ function PcaView() {
   const ax = r ? Math.min(xi, r.k - 1) : 0
   const ay = r ? Math.min(yi, r.k - 1) : 0
   const hl = useMemo(() => new Set(highlight), [highlight])
-  const built = useMemo(() => (plot && r ? pcaOption(plot, ax, ay, chart, { dark, highlight: hl, subtitle: contextLine(sel, qc), colorTitle: colorVar ? label(colorVar) : null }) : null), [plot, r, ax, ay, chart, dark, hl, sel, qc, colorVar])
+  const built = useMemo(() => (plot && r ? pcaOption(plot, ax, ay, chart, { dark, highlight: hl, hover, subtitle: contextLine(sel, qc), colorTitle: colorVar ? label(colorVar) : null }) : null), [plot, r, ax, ay, chart, dark, hl, hover, sel, qc, colorVar])
   const scree = useMemo(() => (r ? screeOption(r, chart, { dark }) : null), [r, chart, dark])
   const compute = () => setComputedFor({ sel, keys: keyStr })
   const setChart = useStore((s) => s.setChart)
@@ -905,7 +909,7 @@ function PairsSummary({ data }: { data: ReturnType<typeof scatterData> }) {
           </Fragment>
         ))}
       </div>
-      <p className="small muted">{missing === 0 ? 'Every selected row has both values.' : 'Rows missing a value are never imputed; they are listed in the table below.'} Open Analyze for correlations and a fitted line.</p>
+      <p className="small muted">{missing === 0 ? 'Every selected row has both values.' : 'Rows missing a value are never imputed; they are listed in the table below.'} Open Analyse for correlations and a fitted line.</p>
     </div>
   )
 }

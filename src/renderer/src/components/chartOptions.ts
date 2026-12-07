@@ -18,7 +18,10 @@ export type FullChart = Required<ChartConfig>
 
 export interface BuildCtx {
   dark: boolean
+  /** Selected rows: drawn larger, and every other point is dimmed. */
   highlight: Set<number>
+  /** Row under the pointer in a table: drawn larger, nothing dimmed. */
+  hover?: number | null
   subtitle: string
   /** Label of the colour-by covariate, shown at the start of the legend. */
   colorTitle?: string | null
@@ -147,7 +150,7 @@ export function distributionOption(data: DistributionData, measure: VariableInfo
         outside++
         return []
       }
-      const hl = ctx.highlight.has(pt.row)
+      const hl = ctx.highlight.has(pt.row) || ctx.hover === pt.row
       return [{
         value: [gi, pt.value],
         row: pt.row,
@@ -243,14 +246,14 @@ export function scatterOption(data: ScatterData, x: VariableInfo, y: VariableInf
   const p = palette(style, ctx.dark)
   const notices: string[] = []
   let outside = 0
-  const hlActive = ctx.highlight.size > 1
+  const hlActive = ctx.highlight.size > 0
   const catColors = categoryColors(data.categories, notices)
   const pts = data.points.flatMap((pt) => {
     if (!inBounds(pt.x, chart.xMin, chart.xMax) || !inBounds(pt.y, chart.yMin, chart.yMax)) {
       outside++
       return []
     }
-    const hl = ctx.highlight.has(pt.row)
+    const hl = ctx.highlight.has(pt.row) || ctx.hover === pt.row
     return [{
       value: [pt.x, pt.y],
       row: pt.row,
@@ -353,7 +356,7 @@ export function pcaOption(plot: PcaPlot, xi: number, yi: number, chart: FullChar
   const catColors = categoryColors(plot.categories, notices)
   const hlActive = ctx.highlight.size > 0
   const data = plot.points.map((pt) => {
-    const hl = ctx.highlight.has(pt.row)
+    const hl = ctx.highlight.has(pt.row) || ctx.hover === pt.row
     return {
       value: [pt.scores[xi], pt.scores[yi]],
       row: pt.row,

@@ -51,7 +51,11 @@ export function SavedViews() {
   }
   const remove = async (v: View) => {
     if (!confirm(`Delete saved view “${v.name}”? This cannot be undone (the deletion is recorded in the audit log).`)) return
-    await call('views:delete', { id: v.id })
+    try {
+      await call('views:delete', { id: v.id })
+    } catch (e) {
+      toast('error', errorText(e))
+    }
     void load()
   }
   return (

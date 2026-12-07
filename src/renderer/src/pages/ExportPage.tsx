@@ -50,7 +50,7 @@ export function ExportPage() {
     call<{ text: string }>('curation:getStudyContext', { datasetVersionId: snapshot.datasetVersionId, asOf }).then((r) => {
       setContext(r.text)
       setContextSaved(r.text)
-    })
+    }).catch((e) => useStore.getState().toast('error', errorText(e)))
   }, [snapshot.datasetVersionId, asOf])
 
   const selected = keys.map((k) => measures.find((m) => m.key === k)).filter((v): v is NonNullable<typeof v> => !!v)

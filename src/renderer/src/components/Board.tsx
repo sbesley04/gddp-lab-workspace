@@ -87,6 +87,8 @@ export function BoardEditor({ boardId, onBack }: { boardId: string; onBack: () =
   }, [boardId, toast])
 
   // Debounced autosave of layout and name.
+  const latest = useRef<BoardRecord | null>(null)
+  latest.current = board
   useEffect(() => {
     if (!board || !dirty.current) return
     setSaveState('dirty')
@@ -94,7 +96,7 @@ export function BoardEditor({ boardId, onBack }: { boardId: string; onBack: () =
       setSaveState('saving')
       try {
         await call('boards:save', { id: board.id, name: board.name, layout: board.layout })
-        dirty.current = false
+        if (latest.current === board) dirty.current = false
         setSaveState('saved')
       } catch (e) {
         toast('error', errorText(e))
@@ -103,6 +105,19 @@ export function BoardEditor({ boardId, onBack }: { boardId: string; onBack: () =
     }, 600)
     return () => clearTimeout(t)
   }, [board, toast])
+  // Leaving the board (Back, another page) within the autosave delay must not lose the last edit: save it now.
+  const flush = useCallback(async () => {
+    const b = latest.current
+    if (!b || !dirty.current) return
+    dirty.current = false
+    try {
+      await call('boards:save', { id: b.id, name: b.name, layout: b.layout })
+    } catch (e) {
+      dirty.current = true
+      toast('error', errorText(e))
+    }
+  }, [toast])
+  useEffect(() => () => void flush(), [flush])
 
   const update = useCallback((fn: (b: BoardRecord) => BoardRecord) => {
     dirty.current = true
@@ -185,7 +200,7 @@ export function BoardEditor({ boardId, onBack }: { boardId: string; onBack: () =
   return (
     <div className="stack" style={{ gap: 10 }}>
       <div className="row wrap">
-        <button className="btn ghost sm" onClick={onBack}><ArrowLeft size={14} /> Boards</button>
+        <button className="btn ghost sm" onClick={async () => { await flush(); onBack() }}><ArrowLeft size={14} /> Boards</button>
         <input className="input" style={{ width: 280, fontWeight: 650 }} value={board.name} onChange={(e) => update((b) => ({ ...b, name: e.target.value }))} aria-label="Board name" data-testid="board-name" />
         <span className="small muted row" style={{ gap: 4, minWidth: 64 }} aria-live="polite">{saveState === 'saved' ? <><Check size={13} /> Saved</> : <><Loader2 size={13} className="spin" /> Saving…</>}</span>
         <span className="spacer" />
@@ -503,17 +518,24 @@ export function BoardList({ onOpen }: { onOpen: (id: string) => void }) {
       )}
       <div className="grid cols-3">
         {boards?.map((b) => (
-          <div key={b.id} className="paper card" style={{ cursor: 'pointer' }} onClick={() => onOpen(b.id)}>
+          <div key={b.id} className="paper card">
             <div className="card-head">
-              <h3 style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}><LayoutGrid size={16} /> {b.name}</h3>
+              <h3 style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', margin: 0 }}>
+                <button className="link-button" onClick={() => onOpen(b.id)} aria-label={`Open board ${b.name}`}>
+                  <LayoutGrid size={16} /> {b.name}
+                </button>
+              </h3>
               <span className="spacer" />
               <button
                 className="btn ghost sm icon"
                 aria-label={`Delete ${b.name}`}
-                onClick={async (e) => {
-                  e.stopPropagation()
+                onClick={async () => {
                   if (!confirm(`Delete board “${b.name}”? The saved views themselves are kept.`)) return
-                  await call('boards:delete', { id: b.id })
+                  try {
+                    await call('boards:delete', { id: b.id })
+                  } catch (e) {
+                    toast('error', errorText(e))
+                  }
                   void load()
                 }}
               >

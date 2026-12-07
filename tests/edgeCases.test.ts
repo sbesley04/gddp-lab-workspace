@@ -1,6 +1,6 @@
 // Degenerate inputs that used to produce confident-looking numbers (p = 0, R² = 1, NaN) instead of "no test".
 import { describe, expect, it } from 'vitest'
-import { linearFit, mannWhitney, pearson, shapiroWilk } from '@core/analysis'
+import { fmt, linearFit, mannWhitney, pearson, shapiroWilk } from '@core/analysis'
 import { pnorm } from '@core/distributions'
 import { isSpecialGroup, MISSING_GROUP, orderedCategories, QC_EXCLUDED_GROUP } from '@core/chartData'
 import { orderVisits } from '@core/visitOrder'
@@ -52,5 +52,13 @@ describe('visit order with negative numbers', () => {
   })
   it('treats a hyphen inside a code as a separator, not a sign', () => {
     expect(orderVisits(['V-2', 'V-10', 'V-1'])).toEqual(['V-1', 'V-2', 'V-10'])
+  })
+})
+
+describe('number formatting', () => {
+  it('never prints negative zero', () => {
+    expect(fmt(-0.004)).toBe('0.00')
+    expect(fmt(-0.0049, 3)).toBe('-0.005')
+    expect(fmt(-0.006)).toBe('-0.01')
   })
 })

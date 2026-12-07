@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { X, MessageSquare, Ban, Undo2, MapPin } from 'lucide-react'
 import { getObservation } from '@core/selection'
 import { displayValue } from '@core/values'
@@ -16,6 +16,8 @@ export function Inspector() {
   const toast = useStore((s) => s.toast)
   const sel = useSelection()!
   const [reason, setReason] = useState('')
+  // The reason belongs to one observation: start empty whenever another cell is inspected.
+  useEffect(() => setReason(''), [inspected.row, inspected.variable])
   const row = snapshot.rows[inspected.row]
   const v = inspected.variable !== null ? snapshot.variables[inspected.variable] : null
   if (!row) return null

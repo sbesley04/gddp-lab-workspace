@@ -81,7 +81,8 @@ function VersionChanges() {
   const [otherId, setOtherId] = useState(others[0]?.id ?? '')
   const [diff, setDiff] = useState<VersionDiff | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const other = others.find((v) => v.id === otherId)
+  // After switching the version on screen the remembered choice can be that version (or gone): fall back to another.
+  const other = others.find((v) => v.id === otherId) ?? others[0]
   // Always read as "older to newer", whichever of the two is on screen.
   const older = other && other.versionNumber < snapshot.versionNumber
   useEffect(() => {
@@ -100,7 +101,7 @@ function VersionChanges() {
           <h3>Version changes</h3>
           <span className="spacer" />
           <label className="row small" style={{ gap: 6 }}>Compare v{snapshot.versionNumber} with
-            <select className="btn sm" value={otherId} onChange={(e) => setOtherId(e.target.value)} aria-label="Version to compare with">
+            <select className="btn sm" value={other.id} onChange={(e) => setOtherId(e.target.value)} aria-label="Version to compare with">
               {others.map((v) => <option key={v.id} value={v.id}>v{v.versionNumber} · {shortDate(v.createdAt)}</option>)}
             </select>
           </label>

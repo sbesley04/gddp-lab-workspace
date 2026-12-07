@@ -338,7 +338,7 @@ function AddCondition({ groupId, vars, labelText = 'Add filter' }: { groupId: st
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
-        <button className="btn sm" data-testid="add-filter"><Plus size={13} /> {labelText}</button>
+        <button className="btn sm" data-testid="add-filter" aria-label={labelText ? undefined : 'Add a filter to this group'} title={labelText ? undefined : 'Add a filter to this group'}><Plus size={13} />{labelText ? ` ${labelText}` : null}</button>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content className="popover" align="start" sideOffset={8}>

@@ -638,7 +638,9 @@ export function fmt(x: number | null | undefined, digits = 2): string {
   if (x === null || x === undefined || !Number.isFinite(x)) return '—'
   const abs = Math.abs(x)
   if (abs !== 0 && (abs < 0.001 || abs >= 1e5)) return x.toExponential(2)
-  return x.toFixed(digits)
+  const s = x.toFixed(digits)
+  // A small negative that rounds to zero prints as "0.00", never "-0.00".
+  return Number(s) === 0 ? (0).toFixed(digits) : s
 }
 
 export function fmtCi(ci: Interval | null | undefined, digits = 2): string {

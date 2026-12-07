@@ -29,8 +29,12 @@ export function Sidebar() {
   }, [snapshot])
 
   const closeProject = async () => {
-    await call('project:close')
-    await useStore.getState().setProject(null)
+    try {
+      await call('project:close')
+      await useStore.getState().setProject(null)
+    } catch (e) {
+      useStore.getState().toast('error', errorText(e))
+    }
   }
 
   return (
@@ -261,9 +265,13 @@ function AuthorLabel() {
             style={{ gap: 10 }}
             onSubmit={async (e) => {
               e.preventDefault()
-              const r = await call<{ authorLabel: string }>('settings:setAuthor', { authorLabel: draft })
-              useStore.getState().setAuthorLabel(r.authorLabel)
-              setOpen(false)
+              try {
+                const r = await call<{ authorLabel: string }>('settings:setAuthor', { authorLabel: draft })
+                useStore.getState().setAuthorLabel(r.authorLabel)
+                setOpen(false)
+              } catch (err) {
+                useStore.getState().toast('error', errorText(err))
+              }
             }}
           >
             <label className="field">

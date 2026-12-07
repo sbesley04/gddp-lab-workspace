@@ -121,10 +121,17 @@ export function AxisBoundsEditor({ value, onChange, showX, scales, onScale }: { 
   )
   const parse = (s: string) => (s.trim() === '' ? null : Number(s))
   const parsed = { xMin: parse(draft.xMin), xMax: parse(draft.xMax), yMin: parse(draft.yMin), yMax: parse(draft.yMax) }
-  const invalid =
-    Object.values(parsed).some((v) => v !== null && !Number.isFinite(v)) ||
-    (parsed.xMin !== null && parsed.xMax !== null && parsed.xMin >= parsed.xMax) ||
-    (parsed.yMin !== null && parsed.yMax !== null && parsed.yMin >= parsed.yMax)
+  const xLog = showX && scales?.x?.value === 'log'
+  const yLog = scales?.y.value === 'log'
+  // A log axis cannot show zero or below; such a bound would leave the chart blank.
+  const error = Object.values(parsed).some((v) => v !== null && !Number.isFinite(v))
+    ? 'Bounds must be numbers.'
+    : (parsed.xMin !== null && parsed.xMax !== null && parsed.xMin >= parsed.xMax) || (parsed.yMin !== null && parsed.yMax !== null && parsed.yMin >= parsed.yMax)
+      ? 'Each minimum must be below its maximum.'
+      : (xLog && ((parsed.xMin !== null && parsed.xMin <= 0) || (parsed.xMax !== null && parsed.xMax <= 0))) || (yLog && ((parsed.yMin !== null && parsed.yMin <= 0) || (parsed.yMax !== null && parsed.yMax <= 0)))
+        ? 'A log axis needs bounds above zero.'
+        : null
+  const invalid = error !== null
   const field = (k: keyof Bounds, text: string) => (
     <label className="field" style={{ fontWeight: 500 }}>
       {text}
@@ -160,6 +167,7 @@ export function AxisBoundsEditor({ value, onChange, showX, scales, onScale }: { 
             {showX && <div className="grid cols-2" style={{ gap: 8 }}>{field('xMin', 'X min')}{field('xMax', 'X max')}</div>}
             <div className="grid cols-2" style={{ gap: 8 }}>{field('yMin', 'Y min')}{field('yMax', 'Y max')}</div>
             <p className="small muted" style={{ margin: 0 }}>Points outside fixed bounds are not drawn and are counted below the chart. Statistics always use every selected observation.</p>
+            {error && <p className="small" role="alert" style={{ margin: 0, color: 'var(--danger)' }} data-testid="axis-bounds-error">{error}</p>}
             <div className="row">
               <button className="btn ghost sm" onClick={() => { onChange({ xMin: null, xMax: null, yMin: null, yMax: null }); setOpen(false) }}>Automatic</button>
               <span className="spacer" />

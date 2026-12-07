@@ -42,12 +42,14 @@ Rows marked *unreleased* are in the source but not in the 0.3.1 installers. [doc
 
 ## For researchers
 
-1. Install from a release your lab provides (or `release/` after building). The app is unsigned, so on macOS right-click it and choose **Open** the first time. On Windows, choose **More info → Run anyway** in SmartScreen.
+1. Install from [Releases](https://github.com/sbesley04/gddp-lab-workspace/releases) (or `release/` after building). The app is unsigned, so macOS blocks it the first time: click **Done**, then go to **System Settings → Privacy & Security** and click **Open Anyway**. Control-click → **Open** no longer works on macOS 15 and later. On Windows, choose **More info → Run anyway** in SmartScreen.
 2. **Create project** and choose a folder on a local disk (not iCloud, Dropbox, OneDrive or a network drive).
 3. **Import workbook**, confirm `Subject_ID` and `Event Name`, review the checks, then commit.
 4. Use **Explore**, **Measurements**, **Data quality**, **Saved views** and **Export**.
 
 **Open synthetic demo** loads invented data you can use to learn the app safely. Full guide: [docs/USER_GUIDE.md](docs/USER_GUIDE.md).
+
+To let Claude query a project, you need a build from source, not the 0.3.1 installer: the MCP server is not in the installers, and it reads only projects opened in a current build. A [step-by-step walkthrough](https://claude.ai/artifact/3jm3z3xQ3Bvn3zduLPtzkH) covers downloading, getting past the macOS warning, connecting Claude Desktop or Claude Code, and example questions. The reference is [docs/MCP.md](docs/MCP.md).
 
 ## For developers
 

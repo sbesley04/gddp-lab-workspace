@@ -389,7 +389,7 @@ describe('MCP privacy guards', () => {
     expect(JSON.stringify(p2)).not.toContain('Rare')
     const rare = groups.find((g) => g.group === '(other groups, counted only)')!
     expect(rare.meanScores).toBe('suppressed')
-    expect(rare.n).toBe(6) // six rows, but two people
+    expect(rare.n).toBe("suppressed") // six rows, but two people: shown as an empty group would be
     // Scores are centred, so with only one other group its means would give the merged group's: withheld as well.
     expect(groups.find((g) => g.group === 'Common')!.meanScores).toBe('suppressed')
     expect(groups.find((g) => g.group === 'Common')!.n).toBe(15)

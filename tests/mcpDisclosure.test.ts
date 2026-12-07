@@ -388,16 +388,20 @@ interface Twin {
   ageOf?: (i: number) => number
   censoredMarker?: number[]
   positiveNeg?: number[]
+  /** Participants whose Marker is missing at every visit (default 2, 14 and 26). */
+  missingMarker?: number[]
+  /** Participants whose Cat is "East" instead of North or South. */
+  east?: number[]
 }
 function twinCsv(t: Twin, twoVisits: boolean): string {
   const lines = ['Subject_ID,Event Name,Age,Grp,Marker,Marker2,Code,Cat,Neg']
   const row = (i: number, visit: string, shift: number) => {
     const age = t.ageOf ? t.ageOf(i) : 20 + i
     const grp = i <= 12 ? 'A' : i <= 24 ? 'B' : 'C'
-    const marker = [2, 14, 26].includes(i) ? '' : i === 5 || t.censoredMarker?.includes(i) ? '<0.5' : i === 9 ? 'QNS' : String(5 + i * 0.37 + (i % 4) + shift)
+    const marker = (t.missingMarker ?? [2, 14, 26]).includes(i) ? '' : i === 5 || t.censoredMarker?.includes(i) ? '<0.5' : i === 9 ? 'QNS' : String(5 + i * 0.37 + (i % 4) + shift)
     const marker2 = i === 3 ? '' : String(2 + i * 0.2 + ((i * 7) % 5) * 0.3 + shift / 2)
     const code = [10, 13, 16, 19, 22].includes(i) ? 'QNS' : String(1 + i * 0.1 + (i % 3))
-    const cat = i % 2 ? 'North' : 'South'
+    const cat = t.east?.includes(i) ? 'East' : i % 2 ? 'North' : 'South'
     const neg = t.positiveNeg?.includes(i) ? String(1 + i / 10) : String(-1 - i / 10)
     lines.push(`${id(i)},${visit},${age},${grp},${marker},${marker2},${code},${cat},${neg}`)
   }
@@ -635,5 +639,64 @@ describe('MCP disclosure: PCA group means (review finding 6)', () => {
     // With every group large enough, every group's means are shown.
     const res = principalComponents(ws, { datasetVersion: 1, variables: ['Marker', 'Marker2'], groupBy: 'Grp' }) as Record<string, any>
     expect(res.groupMeanScores.map((g: { meanScores: unknown }) => g.meanScores === 'suppressed')).toEqual([false, false, false])
+  })
+})
+
+describe('MCP disclosure: rows from fewer than k participants in pooled visits', () => {
+  // Version 2 pools two visits. Participants 18..22 are "East" (5 people, so the label is named). In P, East's Marker
+  // is missing for all five; in Q only for 21 and 22, so East has 6 complete rows from 3 people (18..20, both visits).
+  // M has Marker missing for 2, 14 and 26 (5 rows from 3 people); N for nobody.
+  let P: ReturnType<typeof openTwin>
+  let Q: ReturnType<typeof openTwin>
+  let M: ReturnType<typeof openTwin>
+  let N: ReturnType<typeof openTwin>
+  beforeAll(() => {
+    const east = [18, 19, 20, 21, 22]
+    P = openTwin({ east, missingMarker: [2, 14, 26, ...east] })
+    Q = openTwin({ east, missingMarker: [2, 14, 26, 21, 22] })
+    M = openTwin({})
+    N = openTwin({ missingMarker: [] })
+  })
+  afterAll(() => {
+    for (const t of [P, Q, M, N]) t.done()
+  })
+  const sel = { datasetVersion: 2 }
+
+  it('principal_components: a group of 6 rows from 3 people looks like an empty group', () => {
+    const east = (w: Workspace) => ((principalComponents(w, { ...sel, variables: ['Marker', 'Marker2'], groupBy: 'Cat' }) as Record<string, any>).groupMeanScores as { group: string }[]).find((g) => g.group === 'East')
+    expect(east(Q.ws)).toEqual(east(P.ws))
+    expect(east(Q.ws)).toEqual({ group: 'East', n: SUPPRESSED, meanScores: SUPPRESSED })
+    // Not vacuous: six complete rows in Q, none in P.
+    expect(east(Q.open)).toMatchObject({ n: 6 })
+    expect(east(P.open)).toMatchObject({ n: 0 })
+  })
+
+  it('compare_groups and summarize: refused or withheld as for an empty group', () => {
+    const cmp = (w: Workspace) => outcome(() => compareGroups(w, { ...sel, variable: 'Marker', groupBy: 'Cat', groups: ['North', 'East'] }))
+    expect(cmp(Q.ws)).toEqual(cmp(P.ws))
+    expect(cmp(Q.ws)).toMatch(/^error: Group\(s\) "East"/)
+    const grp = (w: Workspace) => summarize(w, { ...sel, variable: 'Marker', groupBy: 'Cat' }).groups.find((g) => g.group === 'East')!
+    expect(grp(Q.ws).summary).toEqual(grp(P.ws).summary)
+    expect(grp(Q.ws).analysed).toEqual(grp(P.ws).analysed)
+    expect(grp(Q.open).analysed).toBe(6)
+  })
+
+  it('summarize and correlate: a count of 5 rows from 3 people looks like a count of none', () => {
+    // Missing Marker: 5 rows from 3 people in M, none in N. Everything except the analysed / complete count (the n
+    // behind the statistics, which differs by those 5 rows) must read the same.
+    const na = (w: Workspace) => summarize(w, { ...sel, variable: 'Marker', groupBy: 'Grp' }).groups.map((g) => [g.group, g.notAnalysed, g.observations])
+    expect(na(M.ws)).toEqual(na(N.ws))
+    const pairs = (w: Workspace) => {
+      const { complete: _c, ...rest } = correlate(w, { ...sel, x: 'Marker', y: 'Marker2' }).pairs as Record<string, Cell>
+      return rest
+    }
+    expect(pairs(M.ws)).toEqual(pairs(N.ws))
+    expect(pairs(M.ws).missingX).toBe(SUPPRESSED)
+    // Not vacuous.
+    expect(summarize(M.open, { ...sel, variable: 'Marker' }).groups[0].notAnalysed.missing).toBe(5)
+    expect(correlate(M.open, { ...sel, x: 'Marker', y: 'Marker2' }).pairs.missingX).toBe(5)
+    // The pair counts of correlation_matrix too.
+    const n = (w: Workspace) => correlationMatrix(w, { ...sel, variables: ['Marker', 'Marker2'] }).n
+    expect(n(M.ws)[0][0]).toBe(n(M.open)[0][0]) // many people: shown
   })
 })

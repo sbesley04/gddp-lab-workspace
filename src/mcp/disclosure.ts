@@ -35,6 +35,13 @@ export interface PartitionOptions {
   totalHidden?: boolean
   /** Parts that other numbers in the same result already reveal (an n behind a test): never hidden. */
   fixed?: boolean[]
+  /**
+   * Counts of rows that can come from fewer participants than rows (pooled visits). When given (whatever it holds),
+   * the parts marked true, those from fewer than k participants, are treated as 0 when choosing what to hide, and
+   * every hidden part is shown as "suppressed". The result is then exactly what it would be if those parts were
+   * empty: a count of 6 rows from 3 people looks like a count of none.
+   */
+  asZero?: boolean[]
 }
 
 /**
@@ -57,8 +64,10 @@ export interface PartitionOptions {
  * and they are all equal, or there is only one. Other vectors are still shown the same way, except when the hidden
  * parts are one part or all 0 next to fixed parts (an n equal to its total shows that nothing else is there).
  */
-export function protectPartition(values: number[], k: number, opts: PartitionOptions = {}): { status: CellStatus[]; safe: boolean } {
+export function protectPartition(trueValues: number[], k: number, opts: PartitionOptions = {}): { status: CellStatus[]; safe: boolean } {
   const fixed = opts.fixed ?? []
+  const byPeople = opts.asZero !== undefined
+  const values = byPeople ? trueValues.map((v, i) => (opts.asZero![i] && !fixed[i] ? 0 : v)) : trueValues
   const exactAll = (): { status: CellStatus[]; safe: boolean } => ({ status: values.map(() => 'exact'), safe: true })
   if (k <= 1) return exactAll()
   const free = values.flatMap((_, i) => (fixed[i] ? [] : [i]))
@@ -71,7 +80,7 @@ export function protectPartition(values: number[], k: number, opts: PartitionOpt
     // with a total of 4 would be pinned).
     const hv = [...H].map((i) => values[i])
     const allSmall = hv.every((v) => v < k)
-    const marker: CellStatus = allSmall && (safe || hv.reduce((a, b) => a + b, 0) < hv.length * (k - 1)) ? 'small' : 'hidden'
+    const marker: CellStatus = !byPeople && allSmall && (safe || hv.reduce((a, b) => a + b, 0) < hv.length * (k - 1)) ? 'small' : 'hidden'
     return { status: values.map((_, i) => (H.has(i) ? marker : 'exact')), safe }
   }
   const total = values.reduce((a, b) => a + b, 0)
@@ -152,10 +161,11 @@ export function feasibleRanges(shown: Cell[], total: number, k: number, fixed: b
  * exact, or it is the only group that is not and the total is known), "<k" when the whole total is below k, and
  * "suppressed" otherwise. Showing "<k" for a subtotal in other cases could pin a hidden part.
  */
-export function protectNested(groups: number[][], k: number, opts: { totalHidden?: boolean; fixed?: boolean[][] } = {}): { cells: Cell[][]; subtotals: Cell[] } {
+export function protectNested(groups: number[][], k: number, opts: { totalHidden?: boolean; fixed?: boolean[][]; asZero?: boolean[][] } = {}): { cells: Cell[][]; subtotals: Cell[] } {
   const flat = groups.flat()
   const fixed = (opts.fixed ?? []).length ? groups.flatMap((g, i) => g.map((_, j) => opts.fixed?.[i]?.[j] ?? false)) : []
-  const shown = protectList(flat, k, { totalHidden: opts.totalHidden, fixed })
+  const asZero = opts.asZero ? groups.flatMap((g, i) => g.map((_, j) => opts.asZero?.[i]?.[j] ?? false)) : undefined
+  const shown = protectList(flat, k, { totalHidden: opts.totalHidden, fixed, asZero })
   const cells: Cell[][] = []
   let at = 0
   for (const g of groups) {
@@ -168,6 +178,8 @@ export function protectNested(groups: number[][], k: number, opts: { totalHidden
   const notExact = allExact.filter((x) => !x).length
   const subtotals = groups.map((_, i): Cell => {
     if (allExact[i]) return sums[i]
+    // By people: only sums of parts shown, so that nothing depends on the rows behind a part treated as empty.
+    if (asZero) return SUPPRESSED
     if (k > 1 && total < k) return `<${k}`
     if (!opts.totalHidden && notExact === 1) return primary(sums[i], k)
     return SUPPRESSED

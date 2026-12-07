@@ -97,7 +97,8 @@ its parts, a further count may be shown as "suppressed" so that a small one cann
 "suppressed" can be any value, large or small, and a group's observations or participants may be "suppressed" for
 that reason while its analysed n is shown. A selection of fewer than ${policy.minCellSize} participants is answered as if it
 were empty. With several visits, rows and per-visit participants are "suppressed" unless every attendance pattern
-holds at least ${policy.minCellSize} participants; select one visit to see its participants. Censored values and text codes are named only when at least
+holds at least ${policy.minCellSize} participants; select one visit to see its participants. With pooled visits, counts of rows are
+thresholded on the participants behind them: rows from fewer than ${policy.minCellSize} people read as none. Censored values and text codes are named only when at least
 ${policy.minCellSize} participants have them, and group labels only when at least ${policy.minCellSize} participants in the dataset have
 them; the rest are counted under "other". Minimum and maximum are
 ${policy.showExtremes ? 'returned, except for variables a curator marked as quasi-identifiers' : 'withheld for every variable, because they are individual values'}.

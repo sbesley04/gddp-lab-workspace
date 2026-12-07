@@ -9,14 +9,13 @@
 | Unreleased | 2026-11-03 | Analysis log, chart downloads, covariates, transforms, histogram, correlation matrix, heatmap, PCA |
 | Unreleased | 2026-11-05 | Read-only MCP server for AI assistants |
 | Unreleased | 2026-11-09 | Square-root and Box-Cox transforms, PCA biplot |
+| Unreleased | 2026-11-10 | One Mac installer, fixed file names, lab-server download folder, installers tested as downloaded |
 | Unreleased | 2026-11-19 | Statistical guardrails: independence guard, censoring visibility, analysis register, neutral p-values, R check |
 | Unreleased | 2026-11-19 | Integrity: hash chain over the audit log, revisions and register with a verify command; full curation audit; MCP small-count and extreme-value suppression |
 | Unreleased | 2026-11-19 | Full fingerprints; chart sidecars rebuilt by the main process; encrypted backups; error boundary; threat model |
 | Unreleased | 2026-11-19 | Dataset-version comparison; keyboard access to table values; automated accessibility check |
 | Unreleased | 2026-11-19 | REDCap data dictionary import |
 | Unreleased | 2026-11-19 | Faster reload after curation edits on large datasets |
-
-| Unreleased | 2026-11-10 | One Mac installer, fixed file names, lab-server download folder, installers tested as downloaded |
 
 ## Current test inventory
 

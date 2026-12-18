@@ -20,7 +20,7 @@ export function projectPseudonym(secretHex: string, participantId: string): stri
   return 'P-' + createHmac('sha256', Buffer.from(secretHex, 'hex')).update(participantId).digest('hex').slice(0, 10).toUpperCase()
 }
 
-function keyFunction(project: Project, mode: ContextExportOptions['participantKeyMode']): (pid: string) => string {
+export function keyFunction(project: Project, mode: ContextExportOptions['participantKeyMode']): (pid: string) => string {
   if (mode === 'project_pseudonym') {
     const secret = project.meta('pseudonym_secret')
     if (!secret) throw new Error('Project pseudonym key is missing.')

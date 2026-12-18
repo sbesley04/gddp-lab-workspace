@@ -13,6 +13,7 @@ import * as curation from './curation'
 import * as views from './views'
 import * as boards from './boards'
 import { listExports, previewContextExport, writeChartFiles, writeContextExport } from './exportService'
+import { previewBoardExport, writeBoardExport } from './boardExport'
 import { BackupPassphraseError, createBackup, readBackupBytes, restoreBackup } from './backup'
 import { listRegister, recordAnalysis } from './register'
 import { verifyIntegrity } from './integrity'
@@ -263,6 +264,20 @@ const handlers: Partial<Record<ChannelName, Handler>> = {
     return writeContextExport(project, p.spec, p.options, p.metadataVersion, r.filePath, author())
   },
   'export:list': () => listExports(requireProject()),
+  'export:boardPreview': (p) => previewBoardExport(requireProject(), p.id, p.options),
+  'export:board': async (p) => {
+    const project = requireProject()
+    const preview = previewBoardExport(project, p.id, p.options)
+    if (preview.blockingQuasiIdentifiers.length) throw new Error('Confirm the quasi-identifiers listed before exporting.')
+    const r = await dialog.showSaveDialog(mainWindow!, {
+      title: 'Export board as a notebook package',
+      buttonLabel: 'Export',
+      defaultPath: preview.folderName,
+      message: 'Choose a name for the new folder that will hold the notebook, images and data.'
+    })
+    if (r.canceled || !r.filePath) return null
+    return writeBoardExport(project, p.id, p.options, p.images, r.filePath, author())
+  },
   'export:chart': async (p) => {
     const ext = p.format === 'r' ? 'R' : p.format
     const title = p.format === 'r' ? 'Save analysis log' : `Save chart as ${ext.toUpperCase()}`

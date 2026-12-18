@@ -8,7 +8,7 @@ export const CHANNELS = [
   'curation:setStudyContext', 'curation:getStudyContext', 'curation:history',
   'dictionary:pick', 'dictionary:apply', 'dictionary:discard',
   'views:list', 'views:save', 'views:get', 'views:delete',
-  'export:preview', 'export:write', 'export:chart', 'export:list',
+  'export:preview', 'export:write', 'export:chart', 'export:list', 'export:boardPreview', 'export:board',
   'analysis:record', 'analysis:list', 'integrity:verify',
   'backup:create', 'backup:restore',
   'settings:setAuthor',

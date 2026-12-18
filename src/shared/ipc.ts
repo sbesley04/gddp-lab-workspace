@@ -4,6 +4,11 @@ import { META_FIELDS, QC_CATEGORIES } from '@core/types'
 import { TRANSFORMS } from '@core/transforms'
 
 const id = z.string().min(1).max(200)
+const pngDataUrl = z.string().max(40_000_000).regex(/^data:image\/png;base64,/)
+const boardExportOptions = z.object({
+  keyMode: z.enum(['project_pseudonym', 'random_per_export']),
+  confirmedQuasiIdentifiers: z.array(z.string().max(200)).max(500)
+})
 const author = z.string().max(80).nullable()
 const reason = z.string().max(2000).nullable()
 
@@ -170,7 +175,14 @@ export const schemas = {
   'settings:setAuthor': z.object({ authorLabel: z.string().max(80) }),
   'boards:get': z.object({ id }),
   'boards:save': z.object({ id: id.nullable(), name: z.string().min(1).max(200), layout: boardLayout }),
-  'boards:delete': z.object({ id })
+  'boards:delete': z.object({ id }),
+  'export:boardPreview': z.object({ id, options: boardExportOptions }),
+  /** Only the drawn PNGs come from the renderer; the board, views, data, code and manifest are read and built in main. */
+  'export:board': z.object({
+    id,
+    options: boardExportOptions,
+    images: z.object({ cards: z.record(z.string().max(64), pngDataUrl).refine((r) => Object.keys(r).length <= 200, 'Too many images'), board: pngDataUrl.nullable() })
+  })
 } as const
 
 /** Envelope for every IPC response so errors reach the renderer as readable messages, not stack traces. */

@@ -21,7 +21,7 @@
 
 ## Current test inventory
 
-- `npm test`: 287 Vitest tests in 31 files, all on synthetic data (including 49 for the MCP server, 29 of them adversarial disclosure checks, 13 for the statistical guardrails, 6 for record integrity, 6 property tests for the selection engine, 3 for the performance budget and 7 for the lab-release script). The performance test imports a large synthetic file, so the run takes about 15 seconds.
+- `npm test`: 300 Vitest tests in 34 files, all on synthetic data (including 51 for the MCP server, 31 of them adversarial disclosure checks, 13 for the statistical guardrails, 6 for record integrity, 6 property tests for the selection engine, 3 for the performance budget and 7 for the lab-release script). The performance test imports a large synthetic file, so the run takes about 15 seconds.
 - `npm run e2e`: Playwright, 19 tests. The full UI workflow, `--self-test` and `--verify-project` while the app is open (`e2e/standalone.spec.ts`), the confirm dialog, unsaved-changes and double-submit guards and filter validation (`e2e/guards.spec.ts`), area selection on the scatter chart (`e2e/brush.spec.ts`), the comparison of two imports (`e2e/versions.spec.ts`), a REDCap export and data dictionary (`e2e/redcap.spec.ts`), the accessibility checks (`e2e/accessibility.spec.ts`), chart downloads (`e2e/charts.spec.ts`), the tour, wide table, PCA and many-measures views (`e2e/tour-table.spec.ts`), the statistical guardrails, the record check and the error boundary (`e2e/guardrails.spec.ts`), and screenshots of every screen in light and dark mode.
 - `npm run reference:check`: regenerates the three R reference files and compares them with the committed ones (needs R with jsonlite and car).
 - `npm run test:reference`: opt-in, local-only checks against the real workbook; expected counts live in a git-ignored file.
@@ -260,6 +260,25 @@ GitHub Actions could not start runs for the repository that day: two runs ended 
 | Windows setup (`electron-builder --win`, built on macOS) | Built. **Not run**: no Windows machine, and CI could not start. Run its self-test when CI is back, or on a Windows PC, before relying on it |
 
 Not done: no physical Intel Mac; the Windows install wizard has not been clicked through by hand; `npm run test:reference` (the real-workbook check) was not run.
+
+## Unreleased: bug review (2026-12-20)
+
+A review of the source for bugs that the tests did not cover. Each fix has a test that fails on the code before it.
+
+| Fix | Test |
+| --- | --- |
+| Failed COMMIT rolled back; the connection stays usable | `tests/db.test.ts` (a second connection holds a read lock so COMMIT fails with SQLITE_BUSY) |
+| `_xHHHH_` escapes, whitespace-only numeric cells, empty header strings | `tests/importerEdge.test.ts` |
+| Holm leaves out tests that were not computed | `tests/inference.test.ts`, checked against `p.adjust(c(0.01, NA, 0.04), "holm")` |
+| Perfect fit: no p for a zero intercept | `tests/edgeCases.test.ts` |
+| Chart step of the analysis log names only variables the chart uses | `tests/provenance.test.ts` |
+| Mean ± CI bars equal the statistics panel's | `tests/chartOptions.test.ts` |
+| Curator exclusion for an ID containing "|" | `tests/curationTargets.test.ts` |
+| MCP: a summary whose count is hidden; no cell-comment total | `tests/mcpDisclosure.test.ts` |
+
+`npm run typecheck` clean, `npm test` 300 of 300, `npm run e2e` 19 of 19 (run in a Linux container under Xvfb as a non-root user; the app refuses to start as root because its sandbox is always on). The Measurements, table Tab-order, version-switch and dashboard-card fixes have no test of their own; the existing UI tests pass with them.
+
+Not fixed: `Project.open` reads the lock and writes its own later, so two computers opening the same project on a shared folder at the same instant could both get it. The app already warns about sync and network folders. The analysis log writes the cohort filter before the QC step, while the app treats QC-excluded values as unavailable inside the filter, so rerunning the log in R can differ for conditions on QC-excluded cells; the log is documented as a record, not a guaranteed script.
 
 ## Remaining work
 

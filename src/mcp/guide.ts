@@ -108,8 +108,8 @@ Shapiro–Wilk, geometric mean) is computed only from at least ${minSummaryN(pol
 worked out from it, so only n is returned. The same minimum applies to group comparisons, changes between visits,
 correlations and PCA. When all values are equal the summary says so and withholds the value; when at least half are
 equal, the median and quartiles are withheld; a median interval whose end is one of the two lowest or highest values
-is withheld. When a group's analysed count is hidden to protect a small count beside it, its summary leaves out n
-and the parts that would give n back (intervals, skewness, Shapiro–Wilk). Pairwise n in correlation_matrix are
+is withheld. When a group's analysed count is hidden to protect a small count beside it, its summary is withheld
+too (a summary, or the reason for withholding one, would tell how large the hidden count is). Pairwise n in correlation_matrix are
 returned only when no small combination of them and the selection's rows gives a count below ${policy.minCellSize}, and never with
 pooled visits; the diagonal is not returned. Minimum and maximum are
 ${policy.showExtremes ? 'returned, except for variables a curator marked as quasi-identifiers' : 'withheld for every variable, because they are individual values'}.

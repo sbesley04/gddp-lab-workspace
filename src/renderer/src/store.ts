@@ -155,6 +155,9 @@ export function navigate(change: () => void | Promise<void>): Promise<boolean> {
   })
 }
 
+/** Counts snapshot requests; see loadVersion. */
+let loadSeq = 0
+
 export const useStore = create<State>((set, get) => ({
   project: null,
   page: 'overview',
@@ -183,7 +186,8 @@ export const useStore = create<State>((set, get) => ({
     void navigate(() => set({ page }))
   },
   setProject: async (project) => {
-    set({ project, snapshot: null, versionId: null, asOf: null, viewContext: null, filter: emptyFilter(), qcExclude: [...DEFAULT_QC_POLICY.exclude], visitIds: 'all', chart: defaultChart(), highlight: [], hover: null, inspected: null })
+    loadSeq++ // a snapshot still loading for the previous project must not land in this one
+    set({ project, loading: false, snapshot: null, versionId: null, asOf: null, viewContext: null, filter: emptyFilter(), qcExclude: [...DEFAULT_QC_POLICY.exclude], visitIds: 'all', chart: defaultChart(), highlight: [], hover: null, inspected: null })
     if (project?.versions[0]) await get().loadVersion(project.versions[0].id)
   },
   refreshProject: async () => {
@@ -191,6 +195,8 @@ export const useStore = create<State>((set, get) => ({
     set({ project: p })
   },
   loadVersion: async (id, asOf = null) => {
+    // Only the latest request may set the snapshot: switching versions quickly must not end on an older answer.
+    const seq = ++loadSeq
     set({ loading: true })
     try {
       const prev = get().snapshot
@@ -202,10 +208,11 @@ export const useStore = create<State>((set, get) => ({
         const c = await call<Pick<DatasetSnapshot, 'datasetVersionId' | 'metadataVersion' | 'variables' | 'flags'>>('data:curation', { datasetVersionId: id, asOf })
         snapshot = { ...prev, metadataVersion: c.metadataVersion, variables: c.variables, flags: c.flags }
       } else snapshot = await call<DatasetSnapshot>('data:snapshot', { datasetVersionId: id, asOf })
+      if (seq !== loadSeq) return
       const chart = sameVersion ? get().chart : { ...defaultChart(), ...pickDefaults(snapshot) }
       set({ snapshot, versionId: id, asOf, chart, ...(sameVersion ? {} : { filter: emptyFilter(), visitIds: 'all' as const, highlight: [], hover: null, inspected: null }) })
     } finally {
-      set({ loading: false })
+      if (seq === loadSeq) set({ loading: false })
     }
   },
   reloadSnapshot: async () => {

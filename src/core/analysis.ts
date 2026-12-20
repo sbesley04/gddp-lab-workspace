@@ -438,9 +438,10 @@ export function kruskalWallis(groups: number[][]): KruskalResult | null {
 
 /** Holm step-down adjustment (as R p.adjust(method = "holm")). */
 export function holm(ps: number[]): number[] {
-  const m = ps.length
-  const order = ps.map((p, i) => [p, i] as const).sort((a, b) => a[0] - b[0])
-  const out = new Array<number>(m)
+  // A test that could not be computed (NaN) is left out of the family and stays NaN, as R's p.adjust does with NA.
+  const order = ps.flatMap((p, i) => (Number.isFinite(p) ? [[p, i] as const] : [])).sort((a, b) => a[0] - b[0])
+  const m = order.length
+  const out = ps.map(() => NaN)
   let running = 0
   order.forEach(([p, i], rank) => {
     running = Math.max(running, Math.min(1, (m - rank) * p))
@@ -592,8 +593,10 @@ export function linearFit(x: number[], y: number[]): LinearFit | null {
   const seA = Math.sqrt(s2 * (1 / n + (mx * mx) / sxx))
   const crit = qt(1 - (1 - CONF_LEVEL) / 2, df)
   const coef = (est: number, se: number): Coefficient => {
+    // A perfect fit has se 0: a non-zero estimate is then certain (p 0), but an estimate of exactly 0 has no test
+    // (t = 0/0), so t and p are NaN rather than a p of 0 for a coefficient that is 0.
     const t = est / se
-    return { estimate: est, se, t, p: se === 0 ? 0 : ptTwoSided(t, df), ci: { lower: est - crit * se, upper: est + crit * se, level: CONF_LEVEL } }
+    return { estimate: est, se, t, p: se !== 0 ? ptTwoSided(t, df) : est === 0 ? NaN : 0, ci: { lower: est - crit * se, upper: est + crit * se, level: CONF_LEVEL } }
   }
   const r2 = 1 - sse / syy
   const f = sse === 0 ? Infinity : (syy - sse) / (sse / df)

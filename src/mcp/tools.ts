@@ -394,31 +394,18 @@ function summaryParts(ws: Workspace, xs: number[], quasiIdentifier: boolean) {
 const QUANTILES_WITHHELD = 'withheld (at least half the values are equal)'
 const MEDIAN_CI_WITHHELD = 'withheld (an end of the interval is one of the two lowest or highest values, or the quartiles are withheld)'
 
+const N_HIDDEN_SUMMARY = 'suppressed (its count is hidden to protect a small count)'
+
 /**
- * A distribution summary. With `nShown` false (its count is hidden to protect another count), n and everything that
- * would give it back (the intervals, skewness and the Shapiro–Wilk p) are withheld.
+ * A distribution summary, for a count that is shown. Where the count is hidden to protect another count, callers
+ * return N_HIDDEN_SUMMARY instead, whatever the values: any summary, or the reason one is withheld, would tell whether
+ * the hidden count is below k, small or large, and so tell apart hidden parts the protection rule makes
+ * interchangeable.
  */
-function descriptive(ws: Workspace, xs: number[], quasiIdentifier: boolean, nShown = true) {
+function descriptive(ws: Workspace, xs: number[], quasiIdentifier: boolean) {
   const s = summaryParts(ws, xs, quasiIdentifier)
   const d = s.d
-  const N_DEPENDENT = 'withheld (it would give n, which is hidden to protect a small count)'
-  if (s.withheld !== null) return { n: nShown ? d.n : SUPPRESSED, summary: s.withheld }
-  if (!nShown)
-    return {
-      n: SUPPRESSED,
-      mean: sig(d.mean),
-      sd: sig(d.sd),
-      meanCi95: N_DEPENDENT,
-      median: s.quantilesOk ? sig(d.median) : QUANTILES_WITHHELD,
-      medianCi95: N_DEPENDENT,
-      q1: s.quantilesOk ? sig(d.q1) : QUANTILES_WITHHELD,
-      q3: s.quantilesOk ? sig(d.q3) : QUANTILES_WITHHELD,
-      min: quasiIdentifier ? 'withheld (quasi-identifier)' : ws.policy.showExtremes ? sig(d.min) : EXTREMES_WITHHELD,
-      max: quasiIdentifier ? 'withheld (quasi-identifier)' : ws.policy.showExtremes ? sig(d.max) : EXTREMES_WITHHELD,
-      geometricMean: sig(d.geoMean),
-      skewness: N_DEPENDENT,
-      shapiroWilkP: N_DEPENDENT
-    }
+  if (s.withheld !== null) return { n: d.n, summary: s.withheld }
   const extreme = (x: number | null) => (quasiIdentifier ? 'withheld (quasi-identifier)' : ws.policy.showExtremes ? sig(x) : EXTREMES_WITHHELD)
   return {
     n: d.n,
@@ -663,7 +650,9 @@ export function studyOverview(ws: Workspace) {
       qcFlaggedObservations: Object.fromEntries(QC_CATEGORIES.map((c, i) => [QC_CATEGORY_LABELS[c], catCells[i]])),
       measuresWithUnknownUnitOrDefinition: unresolvedMeta,
       formattingNeedingCuratorReview: needsReview,
-      comments: snap.annotations.length,
+      // Header comments only: a total with cell comments would give back a variable's protected cellComments by
+      // subtraction. Cell comments are counted per variable in describe_variable.
+      headerComments: snap.annotations.filter((a) => a.row === null).length,
       savedViews: listViews(ws.project).length
     },
     studyContext: freeText(ws, study.text || null),
@@ -823,7 +812,7 @@ export function describeVariable(ws: Workspace, input: SelectionInput & { variab
       const cats = labelCounts(rows.map((row) => categoryLabel(sub, row, v.index)).filter((l) => !isSpecialGroup(l)), orderedCategories(reportable), OTHER_CATEGORY)
       for (const [label, n] of Object.entries(cats)) cells.push({ part: 'category', label, n })
     } else {
-      // The numeric count is protected like the others; when it is hidden, the summary leaves out n.
+      // The numeric count is protected like the others; when it is hidden, the summary is withheld (N_HIDDEN_SUMMARY).
       cells.push({ part: 'numeric', n: c.numeric })
       const cens = named && named.censored.length ? labelCounts(valueLabels('censored'), named.censored, OTHER_CENSORED) : { '': c.censored }
       for (const [label, n] of Object.entries(cens)) cells.push({ part: 'censored', label: label || undefined, n, fixed: !present.has('censored') })
@@ -867,7 +856,7 @@ export function describeVariable(ws: Workspace, input: SelectionInput & { variab
       flaggedIncluded: { n: c.flaggedIncluded, show: isExact(included) },
       censoredValues: labelled('censored'),
       textCodes: labelled('text'),
-      summary: withSummary ? descriptive(ws, nums, v.quasiIdentifier, isExact(cellOf('numeric'))) : undefined,
+      summary: !isExact(cellOf('numeric')) ? N_HIDDEN_SUMMARY : withSummary ? descriptive(ws, nums, v.quasiIdentifier) : undefined,
       categories: labelled('category')
     }
   })
@@ -964,7 +953,7 @@ export function summarize(ws: Workspace, input: SelectionInput & { variable: str
   // One flat partition of the selection's rows: for each group, analysed + missing + QC-excluded + censored + text
   // (+ no transform). A group's observations are its subtotal. A kind of value the variable never has in the dataset
   // version is a structural zero: shown as 0 and known. The analysed count is protected like the others; when it is
-  // hidden, the summary leaves out n and everything that would give it back. With several visits, a count from fewer
+  // hidden, the summary is withheld (N_HIDDEN_SUMMARY). With several visits, a count from fewer
   // than k participants is treated as empty.
   const present = kindsAnywhere(r, v.index, input.transform)
   const structural = partNames.map((name) => name !== 'analysed' && !present.has(name))
@@ -987,7 +976,7 @@ export function summarize(ws: Workspace, input: SelectionInput & { variable: str
       observations: prot.subtotals[i],
       analysed,
       notAnalysed,
-      summary: x.withSummary ? descriptive(ws, x.xs, v.quasiIdentifier, isExact(prot.cells[i][0])) : `suppressed (fewer than ${k} values or participants, possibly none)`
+      summary: !isExact(prot.cells[i][0]) ? N_HIDDEN_SUMMARY : x.withSummary ? descriptive(ws, x.xs, v.quasiIdentifier) : `suppressed (fewer than ${k} values or participants, possibly none)`
     }
   })
   censoredNote(v, warnings, 'notAnalysed.censored')

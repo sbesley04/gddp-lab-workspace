@@ -21,6 +21,13 @@ describe('degenerate statistics', () => {
     expect(linearFit([1, 2, 3, 4], [5, 5, 5, 5])).toBeNull()
   })
 
+  it('a perfect fit through the origin gives no p for the zero intercept', () => {
+    const fit = linearFit([1, 2, 3], [2, 4, 6])!
+    expect(fit.intercept.estimate).toBe(0)
+    expect(fit.intercept.p).toBeNaN()
+    expect(fit.slope.p).toBe(0)
+  })
+
   it('Pearson on exactly linear data stays within [-1, 1] with finite p and CI', () => {
     for (let seed = 1; seed < 200; seed++) {
       const x = Array.from({ length: 10 }, (_, i) => (i * 0.37 + seed * 0.013) % 3.1)

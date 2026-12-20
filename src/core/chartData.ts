@@ -121,7 +121,8 @@ export function distributionData(sel: SelectionResult, variable: number, groupVa
   const totals = { rows: sel.rows.length, participants: sel.participantIds.length, usableNumeric: 0, missing: 0, censored: 0, nonNumeric: 0, qcExcluded: 0 }
   const groups: DistributionGroup[] = []
   let anyPositive = false
-  const labels = [...byGroup.keys()].sort((a, b) => (a === MISSING_GROUP ? 1 : b === MISSING_GROUP ? -1 : a.localeCompare(b, undefined, { numeric: true })))
+  // Both labels this module invents go last, as in every other list of categories.
+  const labels = orderedCategories(byGroup.keys())
   for (const label of labels) {
     const obs = byGroup.get(label)!
     const usable = obs.filter(isUsable)

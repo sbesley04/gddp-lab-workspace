@@ -97,6 +97,11 @@ export function DataTable({ sel, columns, rows, maxHeight = 420, testId }: Props
 
   const activeRi = Math.min(active.ri, Math.max(0, ordered.length - 1))
   const activeCi = Math.min(active.ci, Math.max(0, columns.length - 1))
+  // The roving Tab stop must be a rendered cell: when the active one has been scrolled out of the virtualised rows or
+  // columns, the first rendered cell takes it, so the table body stays reachable with Tab.
+  const activeShown = items.some((i) => i.index === activeRi) && (!wide || colItems.some((i) => i.index === activeCi))
+  const tabRi = activeShown || !items.length ? activeRi : items[0].index
+  const tabCi = activeShown ? activeCi : wide && colItems.length ? colItems[0].index : 0
   const moveTo = (ri: number, ci: number) => {
     const next = { ri: Math.max(0, Math.min(ordered.length - 1, ri)), ci: Math.max(0, Math.min(columns.length - 1, ci)) }
     setActive(next)
@@ -180,7 +185,7 @@ export function DataTable({ sel, columns, rows, maxHeight = 420, testId }: Props
                         style={sel_ ? { outline: '2px solid var(--accent)', outlineOffset: -2 } : undefined}
                         onClick={() => { setActive({ ri: it.index, ci }); inspect({ row: r, variable: c.index }) }}
                         // One Tab stop for the whole table body (roving tabindex); arrow keys move it.
-                        tabIndex={it.index === activeRi && ci === activeCi ? 0 : -1}
+                        tabIndex={it.index === tabRi && ci === tabCi ? 0 : -1}
                         data-cell={`${it.index}:${ci}`}
                         onFocus={() => setActive({ ri: it.index, ci })}
                         onKeyDown={(e) => onCellKey(e, () => inspect({ row: r, variable: c.index }))}

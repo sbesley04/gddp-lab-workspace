@@ -46,6 +46,12 @@ export function Measurements() {
     return vs
   }, [measures, q, area, filt])
   const current = snapshot.variables.find((v) => v.key === selected) ?? list[0] ?? null
+  // Pin the measure shown by default (none picked, or the picked key is not in this version), so that searching or
+  // filtering the list cannot swap the editor and drop its draft without asking; a pick goes through confirmDiscard.
+  const currentKey = current?.key ?? null
+  useEffect(() => {
+    if (currentKey !== null && currentKey !== selected) setSelected(currentKey)
+  }, [selected, currentKey])
   const dirtyRef = useRef(0)
   const setDirty = useCallback((n: number) => {
     dirtyRef.current = n

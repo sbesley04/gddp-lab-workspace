@@ -99,6 +99,19 @@ describe('transforms and colouring in the log', () => {
   })
 })
 
+describe('chart step title', () => {
+  it('names only the variables the chart type uses, so a leftover key changes nothing', () => {
+    const dist: ChartConfig = { ...chart, yScale: 'log' }
+    const withStale = build(spec(), { ...dist, compareKey: 'k1' })
+    expect(withStale.text).toContain('Chart: distribution of IL6 by Sex')
+    expect(withStale.text).not.toContain('IL6 vs')
+    expect(withStale.fingerprint).toMatch(/^[0-9a-f]{64}$/)
+    expect(withStale.fingerprint).toBe(build(spec(), dist).fingerprint)
+    const sc: ChartConfig = { ...chart, type: 'scatter', compareKey: 'k1', groupKey: 'k1', xScale: 'log' }
+    expect(build(spec(), sc).text).toContain('Chart: scatter of IL6 vs Sex\n')
+  })
+})
+
 describe('PCA in the log', () => {
   const pcaChart: ChartConfig = { type: 'pca', measureKey: 'k0', compareKey: null, groupKey: null, xScale: 'linear', yScale: 'linear', tableColumns: [], variableSet: ['k0', 'k1'], transformMeasure: 'log2' }
   it('writes a complete-case prcomp call and ignores stale transforms', () => {

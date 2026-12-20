@@ -8,8 +8,8 @@ import type { CorrelationMatrix, HeatmapData } from '@core/matrix'
 import type { PcaPlot, PcaResult } from '@core/pca'
 import { biplotScale, biplotVectors } from '@core/pca'
 import { FONT_STACKS } from '@core/chartStyle'
-import { describe, linearFit } from '@core/analysis'
-import { fitInputs, overlaysAllowed } from '@core/analysisRun'
+import { linearFit } from '@core/analysis'
+import { analyseDistribution, fitInputs, overlaysAllowed } from '@core/analysisRun'
 import { formatNumber } from '@core/values'
 import { axisTitle, label } from '../lib/format'
 import { cssVar, jitter } from './EChart'
@@ -191,14 +191,26 @@ export function distributionOption(data: DistributionData, measure: VariableInfo
       tooltip: { formatter: (prm: any) => `<b>${prm.data.pid}</b>${prm.data.cat !== undefined ? `<br/>${prm.data.cat}` : ''}<br/>${label(measure)}: ${fmt(prm.data.value[1])}${prm.data.symbol === 'triangle' ? '<br/>▲ QC flag (included)' : prm.data.symbol === 'diamond' ? '<br/>◇ Unresolved formatting' : ''}` }
     }
   ]
-  // A confidence interval assumes independent observations: not drawn when a participant contributes several rows.
-  const independent = overlaysAllowed(data.groups.flatMap((g) => g.points))
-  if (chart.analysis.requested && chart.analysis.meanCi && !independent) notices.push('Mean ± 95% CI is not drawn: some participants contribute more than one visit. Restrict the selection to one visit.')
-  if (chart.analysis.requested && chart.analysis.meanCi && independent) {
-    const bars = data.groups.map((g, gi) => {
-      const d = describe(g.points.map((x) => x.value))
-      return d.meanCi ? [gi, d.mean, d.meanCi.lower, d.meanCi.upper] : null
-    })
+  // The bars are the statistics panel's numbers (analyseDistribution): the same groups, the values a log axis hides
+  // included, and the same independence check, which leaves out the missing-group and QC-excluded groups.
+  if (chart.analysis.requested && chart.analysis.meanCi) {
+    const analysis = analyseDistribution(data)
+    if (analysis.blocked) notices.push('Mean ± 95% CI is not drawn: some participants contribute more than one visit. Restrict the selection to one visit.')
+    const logY = chart.yScale === 'log'
+    let offAxis = false
+    const bars = analysis.blocked
+      ? []
+      : analysis.groups.map((g) => {
+          const gi = data.groups.findIndex((x) => x.label === g.label)
+          const ci = g.d.meanCi
+          if (gi < 0 || !ci || g.d.mean === null) return null
+          if (logY && ci.lower <= 0) {
+            offAxis = true
+            return null
+          }
+          return [gi, g.d.mean, ci.lower, ci.upper]
+        })
+    if (offAxis) notices.push('Mean ± 95% CI is not drawn for a group whose interval reaches zero or below, which a log axis cannot show.')
     series.push({
       type: 'custom',
       z: 4,

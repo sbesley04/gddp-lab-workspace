@@ -340,7 +340,13 @@ export function buildSnapshot(project: Project, datasetVersionId: string, asOfIn
   const rowByKey = new Map(rows.map((r) => [`${r.participantId}@${r.visitId}`, r]))
   for (const [target, ex] of exclusions) {
     if (!ex.excluded) continue
-    const [vk, pid, visitId] = target.split('|')
+    // varKey|participantId|visitId: keys are slugs and visit ids UUIDs, but a participant ID is source text and may
+    // itself contain "|", so split at the first and last bar only.
+    const a = target.indexOf('|')
+    const b = target.lastIndexOf('|')
+    const vk = target.slice(0, a)
+    const pid = target.slice(a + 1, b)
+    const visitId = target.slice(b + 1)
     const v = varByKey.get(vk)
     const r = rowByKey.get(`${pid}@${visitId}`)
     if (!v || !r) continue

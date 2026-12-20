@@ -43,7 +43,8 @@ export function censoringOf(values: Iterable<CellValue>): CensoringInfo {
 export function censoringPercent(c: CensoringInfo): string {
   if (c.fraction === null) return '—'
   const pct = c.fraction * 100
-  return pct > 0 && pct < 1 ? '<1%' : `${Math.round(pct)}%`
+  // Never round to 0% or 100% when some, but not all or none, of the values are censored.
+  return pct > 0 && pct < 1 ? '<1%' : pct > 99 && pct < 100 ? '>99%' : `${Math.round(pct)}%`
 }
 
 /** Which way leaving the censored values out moves the mean. */

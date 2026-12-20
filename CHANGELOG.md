@@ -4,7 +4,21 @@ What changed in each version, newest first. [docs/STATUS.md](docs/STATUS.md) rec
 
 ## Unreleased
 
-Nothing yet.
+### Fixes
+
+- A save that failed at the last step (another program reading the project file, a full disk) left the project unable to save anything else until the app was restarted, and lost that edit. The failed save is now undone cleanly and later saves work.
+- XLSX import: text Excel stores with escapes such as `_x000D_` (a line break pasted from Windows) is decoded, so a number with a stray line break is a number and a header no longer contains `_x000D_`. A numeric cell holding only spaces is missing, not 0. An empty header cell to the right of the data no longer adds blank columns and a false "columns have data but no header" warning.
+- Statistics: the Holm adjustment counted pairwise tests that could not be computed (a group with one value, or every value tied) as p = 1, which made the other adjusted p-values too large. They are now left out, as R's `p.adjust` does with NA. A regression that fits perfectly no longer reports p = 0 for an intercept of exactly 0.
+- The analysis log named a comparison variable on distribution charts and a grouping variable on scatter charts, which those charts do not use, and the fingerprint changed with them.
+- The mean ± 95% CI drawn on a distribution chart now uses the statistics panel's numbers: with a log axis it includes values the axis cannot show, and repeated participants in the "(missing group value)" group no longer stop it being drawn.
+- A curator exclusion for a participant whose ID contains "|" was recorded but never applied.
+- Measurements: searching or filtering the list while editing the first measure no longer discards the unsaved edit without asking.
+- Small fixes: a censored share between 99% and 100% shows as ">99%", not "100%"; the "(group value QC-excluded)" group is drawn last; switching dataset versions quickly can no longer end on the earlier version; a dashboard card can no longer show the data of a view it was showing before; the data table stays reachable with Tab after scrolling.
+
+### MCP server (not in the installers)
+
+- When a group's or visit's analysed count is hidden to protect a small count, its summary is now withheld entirely. Before, whether a summary, a "fewer than k values" note or nothing was returned showed roughly how large the hidden count was, and so which hidden count was which.
+- `get_study_overview` returns `headerComments` (comments on column headers) instead of `comments`, a total that included cell comments and could give back a variable's protected count of cell comments by subtraction.
 
 ## 0.4.0 (2026-12-07)
 

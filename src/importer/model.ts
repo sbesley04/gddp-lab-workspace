@@ -322,7 +322,7 @@ export function buildImportModel(wb: XWorkbook, mapping: ImportMapping, sourceKi
     issues.push({ severity, code, message, locations: locations.slice(0, 60), count: locations.length || 1 })
   const styles = wb.styles
   const hr = mapping.headerRow
-  const maxCol = Math.max(sheet.maxCol, ...[...(sheet.cells.get(hr)?.keys() ?? [])].filter((c) => getCell(sheet, hr, c)?.value !== null))
+  const maxCol = sheet.maxCol
   const legend = sourceKind === 'xlsx' ? (() => {
     const ls = findLegendSheet(wb, sheet.name)
     return ls ? parseLegend(wb, ls) : null

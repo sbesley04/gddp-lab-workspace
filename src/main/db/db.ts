@@ -43,23 +43,41 @@ export class Db {
     this.raw.exec(sql)
   }
 
-  /** Runs fn atomically. Nested calls use savepoints. Any thrown error rolls everything back. */
+  /** Runs fn atomically. Nested calls use savepoints. Any thrown error, including a failed COMMIT, rolls everything back. */
   transaction<T>(fn: () => T): T {
     const sp = `sp${this.depth}`
-    if (this.depth === 0) this.raw.exec('BEGIN IMMEDIATE')
+    const outer = this.depth === 0
+    if (outer) this.raw.exec('BEGIN IMMEDIATE')
     else this.raw.exec(`SAVEPOINT ${sp}`)
     this.depth++
+    let out: T
     try {
-      const out = fn()
-      this.depth--
-      if (this.depth === 0) this.raw.exec('COMMIT')
-      else this.raw.exec(`RELEASE ${sp}`)
-      return out
+      out = fn()
     } catch (e) {
       this.depth--
-      if (this.depth === 0) this.raw.exec('ROLLBACK')
-      else this.raw.exec(`ROLLBACK TO ${sp}; RELEASE ${sp}`)
+      this.undo(outer, sp)
       throw e
+    }
+    this.depth--
+    try {
+      // COMMIT can fail (SQLITE_BUSY while another connection reads, a full disk). Roll back so the connection is
+      // usable again and depth stays consistent; otherwise every later transaction fails until restart.
+      this.raw.exec(outer ? 'COMMIT' : `RELEASE ${sp}`)
+    } catch (e) {
+      this.undo(outer, sp)
+      throw e
+    }
+    return out
+  }
+
+  private undo(outer: boolean, sp: string) {
+    // SQLite may already have rolled back by itself (SQLITE_FULL, IOERR, NOMEM); a second ROLLBACK would throw and
+    // hide the real error.
+    if (!this.raw.isTransaction) return
+    try {
+      this.raw.exec(outer ? 'ROLLBACK' : `ROLLBACK TO ${sp}; RELEASE ${sp}`)
+    } catch {
+      // Keep the original error.
     }
   }
 

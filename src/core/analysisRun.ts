@@ -82,8 +82,8 @@ export function analyseDistribution(data: DistributionData): DistributionAnalysi
       kw: kruskalWallis(vals),
       bf: brownForsythe(vals),
       pairs,
-      holmT: holm(pairs.map((p) => p.t?.p ?? 1)),
-      holmMw: holm(pairs.map((p) => p.mw?.p ?? 1))
+      holmT: holm(pairs.map((p) => p.t?.p ?? NaN)),
+      holmMw: holm(pairs.map((p) => p.mw?.p ?? NaN))
     }
   }
   return { groups, excludedGroups, independence, blocked, two, many }

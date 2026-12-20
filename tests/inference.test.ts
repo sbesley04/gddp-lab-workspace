@@ -99,6 +99,14 @@ describe('group comparisons match R', () => {
   it('Holm adjustment', () => {
     holm(R.holm.input).forEach((p, i) => close(p, R.holm.output[i]))
   })
+  it('Holm adjustment leaves tests that were not computed out of the family (as p.adjust does with NA)', () => {
+    // p.adjust(c(0.01, NA, 0.04), "holm") = 0.02, NA, 0.04
+    const out = holm([0.01, NaN, 0.04])
+    close(out[0], 0.02)
+    expect(out[1]).toBeNaN()
+    close(out[2], 0.04)
+    expect(holm([NaN, 0.108, NaN])[1]).toBeCloseTo(0.108, 12)
+  })
   it("Hedges' g follows the documented formula", () => {
     // Hand-checked case: equal SDs of 1 and a mean difference of 1 → d = 1, J = 1 − 3/(4·20 − 9)
     const a = [0, 1, 2, 0, 1, 2, 0, 1, 2, 1]

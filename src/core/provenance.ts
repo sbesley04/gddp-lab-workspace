@@ -214,7 +214,7 @@ export function buildProvenance(input: ProvenanceInput): Provenance {
     if (lines.length) {
       const nSet = (chart.variableSet ?? []).length
       const multiTitle = chart.type === 'pca' ? `PCA of ${nSet} variables` : chart.type === 'correlation' ? `${chart.corrMethod === 'pearson' ? 'Pearson' : 'Spearman'} correlation matrix of ${nSet} variables` : chart.type === 'heatmap' ? `Heatmap of ${nSet} variables` : null
-      raw.push({ kind: 'chart', title: multiTitle ? `Chart: ${multiTitle}` : `Chart: ${chart.type} of ${[name(chart.measureKey), name(chart.compareKey)].filter(Boolean).join(' vs ')}${chart.groupKey ? ` by ${name(chart.groupKey)}` : ''}`, code: lines })
+      raw.push({ kind: 'chart', title: multiTitle ? `Chart: ${multiTitle}` : `Chart: ${chart.type} of ${[name(chart.measureKey), chart.type === 'scatter' ? name(chart.compareKey) : null].filter(Boolean).join(' vs ')}${chart.type === 'distribution' && chart.groupKey ? ` by ${name(chart.groupKey)}` : ''}`, code: lines })
     }
     if (chart.analysis?.requested && (chart.type === 'distribution' || chart.type === 'scatter')) {
       const on = [chart.analysis.fitLine && 'fit line', chart.analysis.confidenceBand && 'confidence band', chart.analysis.predictionBand && 'prediction band', chart.analysis.meanCi && 'mean CI'].filter(Boolean)

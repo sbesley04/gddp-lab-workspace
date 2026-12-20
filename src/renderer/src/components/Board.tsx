@@ -362,7 +362,15 @@ const ViewChart = forwardRef<CardHandle, { view: ViewRecord; style: ChartStyle |
   const dark = useScheme()
   const chartRef = useRef<EChartHandle>(null)
   useEffect(() => {
-    loadSnapshot(view.datasetVersionId, view.metadataVersion).then(setSnap).catch((e) => setErr(errorText(e)))
+    // A card whose view changes must not end up showing the answer to an earlier request.
+    let live = true
+    setErr(null)
+    loadSnapshot(view.datasetVersionId, view.metadataVersion)
+      .then((s) => live && setSnap(s))
+      .catch((e) => live && setErr(errorText(e)))
+    return () => {
+      live = false
+    }
   }, [view.datasetVersionId, view.metadataVersion])
   const chart = useMemo(() => {
     const c = normalizeChart(view.spec.chart)

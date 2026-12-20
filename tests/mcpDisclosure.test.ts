@@ -862,3 +862,36 @@ describe('MCP disclosure: values worked out from small summaries (review round 3
     }
   })
 })
+
+describe('MCP disclosure: a summary whose count is hidden', () => {
+  let root: string
+  let w: Workspace
+  let proj: Project
+  beforeAll(() => {
+    root = mkdtempSync(join(tmpdir(), 'bari-mcp-hidden-n-'))
+    proj = Project.create(root, 'HiddenN')
+    // Marker is missing for participants 1..5 (ages 21..25) and numeric for the rest.
+    const lines = ['Subject_ID,Event Name,Age,Marker']
+    for (let i = 1; i <= 30; i++) lines.push(`${id(i)},Baseline,${20 + i},${i <= 5 ? '' : String(5 + i * 0.37 + (i % 4))}`)
+    importCsv(proj, lines.join('\n') + '\n', 'hidden.csv')
+    w = Workspace.open(proj.dir)
+  })
+  afterAll(() => {
+    w.close()
+    proj.close()
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  it('does not tell "all analysed" from "none analysed" when both counts are hidden', () => {
+    const allNumeric = { variable: 'Marker', where: [{ variable: 'Age', min: 31, max: 35 }] }
+    const allMissing = { variable: 'Marker', where: [{ variable: 'Age', min: 21, max: 25 }] }
+    expect(JSON.stringify(summarize(w, allNumeric).groups)).toBe(JSON.stringify(summarize(w, allMissing).groups))
+    expect(JSON.stringify(describeVariable(w, allNumeric).byVisit)).toBe(JSON.stringify(describeVariable(w, allMissing).byVisit))
+  })
+
+  it('gives no total of cell comments in the overview, which would give back a variable\'s protected count', () => {
+    const latest = studyOverview(w).latest as Record<string, unknown>
+    expect(latest).not.toHaveProperty('comments')
+    expect(latest.headerComments).toBe(0)
+  })
+})

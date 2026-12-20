@@ -122,3 +122,28 @@ describe('numeric text that overflows', () => {
     expect(classifyValue('1e300')).toMatchObject({ k: 'number', v: 1e300 })
   })
 })
+
+describe('importer edge cases found in review', () => {
+  const c = (ref: string, inner: string, t = 'inlineStr') => `<c r="${ref}" t="${t}"><is><t>${inner}</t></is></c>`
+
+  it('decodes OOXML _xHHHH_ escapes in strings', () => {
+    const wb = readWorkbook(xlsx(`<row r="1">${c('A1', '4.2_x000D_')}${c('B1', 'a_x005F_x000D_b')}</row>`))
+    const row = wb.sheets[0].cells.get(1)!
+    expect(row.get(1)!.value).toBe('4.2\r')
+    expect(row.get(2)!.value).toBe('a_x000D_b')
+  })
+
+  it('reads a whitespace-only numeric value as missing, not zero', () => {
+    const wb = readWorkbook(xlsx(`<row r="1"><c r="A1"><v> </v></c></row>`))
+    expect(wb.sheets[0].cells.get(1)!.get(1)!.value).toBeNull()
+  })
+
+  it('does not create columns for empty header strings beyond the data', () => {
+    const wb = readWorkbook(
+      xlsx(`<row r="1">${c('A1', 'ID')}${c('B1', 'V')}${c('F1', '')}</row><row r="2">${c('A2', 'DEMO-01')}<c r="B2"><v>3</v></c></row>`)
+    )
+    const m = buildImportModel(wb, mapping)
+    expect(m.columns.map((col) => col.header)).toEqual(['ID', 'V'])
+    expect(m.issues.some((i) => i.code === 'blank_headers')).toBe(false)
+  })
+})

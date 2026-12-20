@@ -327,7 +327,7 @@ export function readWorkbook(bytes: Uint8Array): XWorkbook {
             value = v
             break
           default:
-            value = v === null || v === '' ? null : Number(v)
+            value = v === null || v.trim() === '' ? null : Number(v)
             if (typeof value === 'number' && Number.isNaN(value)) value = v
         }
         const cell: XCell = { r, c: col, address, type: t, value, formula, rich, style: styleIdx }
@@ -400,12 +400,20 @@ export function readWorkbook(bytes: Uint8Array): XWorkbook {
 function parseStringItem(si: Node, fontResolved: (f: XFont) => XFont): { text: string; runs: XRun[] | null } {
   if (si.r) {
     const runs: XRun[] = asArray<Node>(si.r).map((run) => ({
-      text: textOf(run.t),
+      text: unescapeXstring(textOf(run.t)),
       font: run.rPr ? fontResolved(parseFont(run.rPr)) : null
     }))
     return { text: runs.map((r) => r.text).join(''), runs }
   }
-  return { text: textOf(si.t), runs: null }
+  return { text: unescapeXstring(textOf(si.t)), runs: null }
+}
+
+/**
+ * OOXML strings (ST_Xstring) store characters XML cannot carry as _xHHHH_ (Excel writes _x000D_ for a carriage
+ * return) and a literal "_x" as _x005F_x. One pass decodes both without decoding the text an escape produced.
+ */
+function unescapeXstring(s: string): string {
+  return s.includes('_x') ? s.replace(/_x([0-9A-Fa-f]{4})_/g, (_, h: string) => String.fromCharCode(parseInt(h, 16))) : s
 }
 
 export function getCell(sheet: XSheet, row: number, col: number): XCell | undefined {

@@ -116,7 +116,9 @@ describe('MCP server', () => {
     // with it), and its text is not named, because fewer than 5 participants hold it.
     expect(['<5', 'suppressed']).toContain(b.counts.censored)
     expect(b.censoredValues).toBeUndefined()
-    expect(b.summary.n).toBe(b.counts.numeric)
+    // The numeric count is hidden with the censored one, so the summary is the fixed text, whatever the values.
+    if (b.counts.numeric === 'suppressed') expect(b.summary).toMatch(/^suppressed \(its count is hidden/)
+    else expect(b.summary.n).toBe(b.counts.numeric)
     const cx = (await call('describe_variable', { variable: 'CXCL10' })).json
     expect(cx.byVisit[0].textCodes).toBeUndefined()
     expect(JSON.stringify(cx)).not.toContain('QNS')
@@ -131,10 +133,20 @@ describe('MCP server', () => {
     const xs = observationsFor(sel, il6.index).filter(isUsable).flatMap((o) => (o.value.k === 'number' ? [o.value.v] : []))
     const expected = describeStats(xs)
     const { json } = await call('summarize', { variable: 'IL6', qcExclude: ['sample_warning'] })
-    // n is shown unless it had to be hidden to protect the small QC-excluded count beside it.
-    expect([expected.n, 'suppressed']).toContain(json.groups[0].summary.n)
-    expect(json.groups[0].summary.mean).toBeCloseTo(expected.mean!, 3)
     expect(['<5', 'suppressed']).toContain(json.groups[0].notAnalysed.qcExcluded)
+    // The summary is given only when its count is shown; otherwise it is the fixed text, which tells nothing about it.
+    const g = json.groups[0]
+    if (g.analysed === 'suppressed') expect(g.summary).toMatch(/^suppressed \(its count is hidden/)
+    else {
+      expect(g.summary.n).toBe(expected.n)
+      expect(g.summary.mean).toBeCloseTo(expected.mean!, 3)
+    }
+    // With nothing excluded there is no small part to protect, so the summary is compared with the app's.
+    const all = computeSelection(snap, { datasetVersionId: snap.datasetVersionId, visitIds: 'all', participantIds: null, qc: { exclude: [] }, filter: emptyFilter() })
+    const ys = observationsFor(all, il6.index).filter(isUsable).flatMap((o) => (o.value.k === 'number' ? [o.value.v] : []))
+    const full = (await call('summarize', { variable: 'IL6', qcExclude: [] })).json.groups[0]
+    expect(full.summary.n).toBe(ys.length)
+    expect(full.summary.mean).toBeCloseTo(describeStats(ys).mean!, 3)
   })
 
   it('compares groups with the validated Welch test', async () => {

@@ -54,7 +54,7 @@ Keep the active project on a **local disk**, not on the lab NAS. Sync clients (i
    - **Warnings and information** cover mixed types, blank or duplicate headers, ambiguous headers, censored values, legend mismatches and undocumented highlights.
 5. **Commit.** The import is one transaction: it is either saved completely or not at all.
 
-Importing the same file again is recognised by its checksum, and the app offers to open the existing import. An updated file becomes a **new immutable version**. You can carry your curated metadata over to matching variables; each carried value is recorded as a new revision. Records are not reconciled automatically between versions.
+Importing the same file again is recognised by its checksum, and the app offers to open the existing import. An updated file becomes a **new immutable version**. You can carry your curated metadata over to matching variables, and your formatting decisions (a colour confirmed as a QC warning, or rejected) over to the same colours, read the same way, in the new version. Each carried value is recorded as a new revision. Exclusions of single values are not carried, because they are about one import's values. Records are not reconciled automatically between versions.
 
 ## Getting around
 

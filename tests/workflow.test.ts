@@ -215,6 +215,12 @@ describe('curation, saved views and reproducibility', () => {
     expect(il6.meta.unit).toMatchObject({ value: 'NPQ', status: 'confirmed' })
     expect(il6.meta.unit.provenance).toMatch(/Carried over from dataset v1/)
     expect(v2.variables.find((v) => /sex/i.test(v.header))!.covariate).toBe(true)
+    // The near-match colour confirmed as a sample warning in v1 is read the same way in v2; the cell exclusion is not
+    // carried, because it is about one import's value.
+    expect(v2.flags.some((f) => f.category === 'possible_sample_warning')).toBe(false)
+    const carried = v2.flags.filter((f) => f.status === 'curator_confirmed' && f.category === 'sample_warning' && /Carried over from dataset v1/.test(f.detail))
+    expect(carried.length).toBeGreaterThan(0)
+    expect(v2.flags.some((f) => f.category === 'curator_exclusion')).toBe(false)
     // v1 is untouched
     expect(datasetContentHash(project, versionId)).not.toBe(datasetContentHash(project, r.datasetVersionId))
   })

@@ -281,7 +281,7 @@ export function ImportWizard() {
                 {project && project.versions.length > 0 && (
                   <label className="check">
                     <input type="checkbox" checked={carry} onChange={(e) => setCarry(e.target.checked)} />
-                    <span>Carry curator metadata (labels, units, definitions, quasi-identifier flags, study context) from dataset v{project.versions[0].versionNumber} to matching variables. Each carried value is recorded as a new revision.</span>
+                    <span>Carry curator metadata (labels, units, definitions, quasi-identifier flags, study context) and formatting decisions from dataset v{project.versions[0].versionNumber} to matching variables and colours. Each carried value is recorded as a new revision. Exclusions of single values are not carried.</span>
                   </label>
                 )}
               </div>

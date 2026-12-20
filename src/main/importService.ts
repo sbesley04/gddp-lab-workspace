@@ -249,9 +249,19 @@ function carryOver(project: Project, fromVersion: string, toVersion: string, toN
     `SELECT r.* FROM revision r JOIN (SELECT kind, target, IFNULL(field,'') f, MAX(id) mid FROM revision WHERE dataset_version_id = ? AND (author_label IS NULL OR author_label <> 'Importer') GROUP BY kind, target, IFNULL(field,'')) m ON m.mid = r.id`,
     fromVersion
   )
+  // A formatting decision records what a colour means in this lab's workbooks, so it carries over to the groups the
+  // new version has with the same format key, kind and status. A group the legend now reads differently has another
+  // key and is left for the curator. Cell exclusions are about one import's values and never carry over.
+  const groups = new Set<string>()
+  for (const g of db.all<{ format_key: string; kind: string; status: string }>('SELECT DISTINCT format_key, kind, status FROM format_interpretation WHERE dataset_version_id = ?', toVersion)) {
+    groups.add(`${g.format_key}|${g.kind}|${g.status}`)
+    groups.add(g.format_key) // decisions written before group keys existed were keyed by format key alone
+  }
   for (const r of latest) {
     if (r.kind === 'variable_meta' || r.kind === 'quasi_identifier' || r.kind === 'covariate') {
       if (!keys.has(r.target)) continue
+    } else if (r.kind === 'format_decision') {
+      if (!groups.has(r.target) || JSON.parse(r.value_json ?? '{}').decision === 'reset') continue
     } else if (r.kind !== 'study_context' && r.kind !== 'segment_name') continue
     db.run(
       'INSERT INTO revision(dataset_version_id, kind, target, field, value_json, status, author_label, reason, created_at) VALUES (?,?,?,?,?,?,?,?,?)',

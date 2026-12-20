@@ -280,6 +280,13 @@ A review of the source for bugs that the tests did not cover. Each fix has a tes
 
 Not fixed: `Project.open` reads the lock and writes its own later, so two computers opening the same project on a shared folder at the same instant could both get it. The app already warns about sync and network folders. The analysis log writes the cohort filter before the QC step, while the app treats QC-excluded values as unavailable inside the filter, so rerunning the log in R can differ for conditions on QC-excluded cells; the log is documented as a record, not a guaranteed script.
 
+## Unreleased: formatting decisions carried to a new import (2026-12-20)
+
+| Check | Result |
+| --- | --- |
+| `tests/workflow.test.ts` (carry-over test): a colour confirmed as a sample warning in v1 is a curator-confirmed sample warning in v2, citing the carry-over; the v1 cell exclusion is not carried | Passes; fails without the change |
+| Decisions are matched on format key, kind and status, so a colour the new legend reads differently is not decided for the curator | By reading (`carryOver` in `src/main/importService.ts`); no test with a changed legend |
+
 ## Remaining work
 
 1. Run the NSIS install wizard by hand on Windows 10/11, then import, save, export and reopen through the UI. CI already runs the unit tests and the packaged `--self-test` on Windows.

@@ -4,6 +4,10 @@ What changed in each version, newest first. [docs/STATUS.md](docs/STATUS.md) rec
 
 ## Unreleased
 
+### New
+
+- Importing an updated workbook with **Carry curator metadata** ticked now also carries formatting decisions: a colour a curator confirmed as a QC warning, or rejected, is read the same way in the new version, so the review is not repeated on every import. A colour the legend now reads differently is left for review. Exclusions of single values are still not carried.
+
 ### Fixes
 
 - A save that failed at the last step (another program reading the project file, a full disk) left the project unable to save anything else until the app was restarted, and lost that edit. The failed save is now undone cleanly and later saves work.

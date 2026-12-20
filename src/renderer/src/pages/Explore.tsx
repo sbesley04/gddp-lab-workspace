@@ -345,15 +345,6 @@ function ChartToolbar({ chartRef, name, brush, setBrush, showX, scales, minimal 
   )
 }
 
-function ScaleToggle({ value, onChange, axis, disabled }: { value: 'linear' | 'log'; onChange: (v: 'linear' | 'log') => void; axis: string; disabled?: string | null }) {
-  return (
-    <div className="seg" role="group" aria-label={`${axis} axis scale`} title={disabled ?? undefined}>
-      <button aria-pressed={value === 'linear'} onClick={() => onChange('linear')}>{axis} linear</button>
-      <button aria-pressed={value === 'log'} onClick={() => !disabled && onChange('log')} disabled={!!disabled}>log</button>
-    </div>
-  )
-}
-
 const CHART_HEIGHT = 460
 
 function DistributionView({ measure, group }: { measure: VariableInfo; group: VariableInfo | null }) {

@@ -1,6 +1,5 @@
 import type { MetaField, VariableInfo, QcCategory, InterpretationStatus } from '@core/types'
 import { QC_CATEGORY_LABELS } from '@core/types'
-export { formatNumber, displayValue } from '@core/values'
 
 export const label = (v: VariableInfo) => v.meta.displayLabel.value ?? v.header
 
@@ -57,10 +56,6 @@ export function shortDate(iso: string) {
 
 export function areaOf(v: VariableInfo) {
   return v.meta.area.value ?? 'Unassigned'
-}
-
-export function isMeasure(v: VariableInfo) {
-  return v.role === 'measure'
 }
 
 /** Plain-language QC policy. Curator exclusions are deliberate decisions and are honoured by default. */

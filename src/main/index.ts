@@ -14,7 +14,7 @@ import { assertKnownMetadataVersion, buildSnapshot, buildSnapshotCuration, listV
 import * as curation from './curation'
 import * as views from './views'
 import * as boards from './boards'
-import { listExports, previewContextExport, writeChartFiles, writeContextExport } from './exportService'
+import { previewContextExport, writeChartFiles, writeContextExport } from './exportService'
 import { BackupPassphraseError, createBackup, readBackupBytes, restoreBackup } from './backup'
 import { listRegister, recordAnalysis } from './register'
 import { verifyIntegrity } from './integrity'
@@ -208,7 +208,6 @@ const handlers: Partial<Record<ChannelName, Handler>> = {
     return { ...r, project: projectState() }
   },
   'import:discard': (p) => pendingImports.delete(p.token),
-  'data:versions': () => listVersions(requireProject()),
   'data:snapshot': (p) => buildSnapshot(requireProject(), p.datasetVersionId, p.asOf ?? undefined),
   'data:curation': (p) => buildSnapshotCuration(requireProject(), p.datasetVersionId, p.asOf ?? undefined),
   'data:formatGroups': (p) => {
@@ -273,7 +272,6 @@ const handlers: Partial<Record<ChannelName, Handler>> = {
     if (r.canceled || !r.filePath) return null
     return writeContextExport(project, p.spec, p.options, p.metadataVersion, r.filePath, author())
   },
-  'export:list': () => listExports(requireProject()),
   'export:chart': async (p) => {
     const ext = p.format === 'r' ? 'R' : p.format
     const title = p.format === 'r' ? 'Save analysis log' : `Save chart as ${ext.toUpperCase()}`

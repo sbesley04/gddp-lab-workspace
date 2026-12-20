@@ -4,7 +4,6 @@ import { META_FIELDS, QC_CATEGORIES } from '@core/types'
 import { TRANSFORMS } from '@core/transforms'
 
 const id = z.string().min(1).max(200)
-const author = z.string().max(80).nullable()
 const reason = z.string().max(2000).nullable()
 
 const conditionTest = z.discriminatedUnion('kind', [

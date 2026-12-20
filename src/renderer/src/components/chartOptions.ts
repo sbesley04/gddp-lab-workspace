@@ -251,8 +251,6 @@ export function distributionOption(data: DistributionData, measure: VariableInfo
   return { option, notices, minWidth: Math.max(0, data.groups.length * 120 + 110) }
 }
 
-export { fitInputs, type FitInfo } from '@core/analysisRun'
-
 export function scatterOption(data: ScatterData, x: VariableInfo, y: VariableInfo, chart: FullChart, ctx: BuildCtx): Built {
   const style = chart.style
   const p = palette(style, ctx.dark)

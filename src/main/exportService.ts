@@ -83,10 +83,6 @@ export function writeContextExport(project: Project, spec: SelectionSpec, option
   return { fileName: basename(destPath), bytes: zip.byteLength, files: listing, manifest }
 }
 
-export function listExports(project: Project) {
-  return project.db.all<any>('SELECT id, kind, dataset_version_id, metadata_version, file_name, created_at FROM export_record ORDER BY created_at DESC LIMIT 200')
-}
-
 export const CHART_SETTINGS_SCHEMA = 'bari-chart/2'
 
 export interface ChartFileInput {

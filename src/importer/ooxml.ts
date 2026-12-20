@@ -437,7 +437,3 @@ export function uniformRunColor(runs: XRun[] | null | undefined, cellFont: XFont
   const colors = visible.map((r) => (r.font ?? cellFont).color)
   return colors.every((c) => colorKey(c) === colorKey(colors[0])) ? colors[0] : undefined
 }
-
-export function cellAddress(row: number, col: number): string {
-  return `${columnLetter(col)}${row}`
-}

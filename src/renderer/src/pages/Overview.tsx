@@ -1,12 +1,11 @@
 import { useMemo } from 'react'
 import { Upload, FileSpreadsheet, ClipboardList, ShieldCheck, AlertTriangle, ChevronRight, Info, Database, Users, Rows3, FlaskConical, MessageSquare } from 'lucide-react'
 import { useStore } from '../store'
-import { areaOf, shortDate, plural } from '../lib/format'
+import { areaOf, shortDate } from '../lib/format'
 
 export function Overview() {
   const project = useStore((s) => s.project)!
   const snapshot = useStore((s) => s.snapshot)
-  const setPage = useStore((s) => s.setPage)
 
   if (!snapshot)
     return (

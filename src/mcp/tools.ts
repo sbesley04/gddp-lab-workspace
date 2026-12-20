@@ -2,7 +2,7 @@
 // (computeSelection) and its R-validated statistics, so results match what the app shows for the same selection.
 // Results are aggregate only: no participant identifiers, row numbers or individual values ever leave this module.
 
-import type { CellValue, DatasetSnapshot, FilterCondition, QcCategory, SelectionSpec, VariableInfo } from '@core/types'
+import type { DatasetSnapshot, FilterCondition, QcCategory, SelectionSpec, VariableInfo } from '@core/types'
 import { DEFAULT_QC_POLICY, META_FIELDS, QC_CATEGORIES, QC_CATEGORY_LABELS } from '@core/types'
 import { computeSelection, countsFor, describeFilter, getObservation, isUsable, qcImpact, type SelectionResult } from '@core/selection'
 import { categoryLabel, isSpecialGroup, MISSING_GROUP, numericColumn, orderedCategories } from '@core/chartData'
@@ -65,7 +65,6 @@ export function sig(x: number | null | undefined, digits = 4): number | null {
 const pval = (p: number | null | undefined) => (p === null || p === undefined ? null : p < 1e-4 ? '<0.0001' : sig(p, 3))
 const ci = (c: Interval | null | undefined) => (c ? [sig(c.lower), sig(c.upper)] : null)
 
-const label = (v: VariableInfo) => v.meta.displayLabel.value ?? v.header
 
 // ------------------------------------------------------------------ resolution
 

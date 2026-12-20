@@ -123,11 +123,6 @@ export function pnorm(z: number): number {
   return z >= 0 ? 1 - q : q
 }
 
-/** Upper tail 1 − Φ(z) without cancellation. */
-export function pnormUpper(z: number): number {
-  return pnorm(-z)
-}
-
 /** Standard normal quantile (Acklam's rational approximation refined by one Halley step). */
 export function qnorm(p: number): number {
   if (p <= 0) return -Infinity

@@ -9,7 +9,8 @@ import { FIGURE_WIDTHS, type FigureWidth } from '@core/figureSize'
 import type { SummaryTable } from '@core/summaryTable'
 import { summaryTableRows } from '@core/summaryTable'
 import { call } from '../api'
-import { useStore, errorText } from '../store'
+import { useStore, errorText, registerLeaveGuard } from '../store'
+import { confirmDialog } from '../lib/confirmQueue'
 import { label, plural } from '../lib/format'
 import { newId, swapView, type PaperState } from '../lib/paperActions'
 import { drawFigure, loadSnapshot, type PrintedFigure } from '../components/drawView'
@@ -34,6 +35,8 @@ export function PaperPage() {
   const [exporting, setExporting] = useState(false)
   const latest = useRef<PaperDraft | null>(null)
   const seq = useRef(0)
+  // The newest save: true once the draft is stored, false when that failed.
+  const saved = useRef<Promise<boolean>>(Promise.resolve(true))
   const byId = useMemo(() => new Map(views.map((v) => [v.id, v])), [views])
   const metadataVersion = useStore((s) => s.snapshot?.metadataVersion)
 
@@ -54,14 +57,30 @@ export function PaperPage() {
       latest.current = draft
       const n = ++seq.current
       setState((s) => s && { ...s, draft })
-      try {
-        const r = await call<PaperState>('paper:save', { draft })
-        if (n === seq.current) setState(r)
-      } catch (e) {
-        toast('error', errorText(e))
-      }
+      saved.current = call<PaperState>('paper:save', { draft }).then(
+        (r) => {
+          if (n === seq.current) setState(r)
+          return true
+        },
+        (e) => {
+          toast('error', errorText(e))
+          return false
+        }
+      )
+      return saved.current
     },
     [toast]
+  )
+  // Leaving waits for the last save, and takes in a title that is still being typed.
+  useEffect(
+    () =>
+      registerLeaveGuard(async () => {
+        if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur()
+        if (await saved.current) return true
+        if (await update((d) => d)) return true
+        return confirmDialog({ title: 'Leave without saving your paper?', body: 'The last change to the paper could not be saved and will be lost.', confirmLabel: 'Leave', danger: true })
+      }),
+    [update]
   )
 
   const addView = (id: string) => update((d) => ({ ...d, figures: [...d.figures, { id: newId(), title: null, width: 'single', panels: [id] }] }))
@@ -85,6 +104,7 @@ export function PaperPage() {
     if (!v) return
     try {
       await useStore.getState().applyView(v, false)
+      if (useStore.getState().page !== 'explore') return // the user chose to stay
       useStore.setState({ paperEdit: { viewId, label: `Figure ${latest.current!.figures.findIndex((f) => f.panels.includes(viewId)) + 1}` } })
     } catch (e) {
       toast('error', errorText(e))
@@ -95,10 +115,9 @@ export function PaperPage() {
     const current = useStore.getState().project
     if (!v || !current) return
     try {
-      const saved = await call<ViewRecord>('views:save', { name: `${v.name.replace(/ · rev\. \d+$/, '')} · rev. ${current.metadataVersion}`, description: null, metadataVersion: current.metadataVersion, spec: v.spec })
+      const newer = await call<ViewRecord>('views:save', { name: `${v.name.replace(/ · rev\. \d+$/, '')} · rev. ${current.metadataVersion}`, description: null, metadataVersion: current.metadataVersion, spec: v.spec })
       setViews(await call<ViewRecord[]>('views:list'))
-      await update((d) => swapView(d, viewId, saved.id))
-      toast('success', 'Updated to the current labels, units and exclusions.')
+      if (await update((d) => swapView(d, viewId, newer.id))) toast('success', 'Updated to the current labels, units and exclusions.')
     } catch (e) {
       toast('error', errorText(e))
     }
@@ -251,11 +270,38 @@ function TableCard({ draft, summary, views, onChange }: { draft: PaperDraft; sum
   const t = draft.table
   const sources = [...new Set(draft.figures.flatMap((f) => f.panels))].flatMap((id) => views.get(id) ?? [])
   const view = t ? views.get(t.viewId) ?? null : sources[0] ?? null
+  const lost = !!t && !sources.some((v) => v.id === t.viewId)
   const [snap, setSnap] = useState<DatasetSnapshot | null>(null)
   useEffect(() => {
     if (view) loadSnapshot(view.datasetVersionId, view.metadataVersion).then(setSnap).catch(() => setSnap(null))
+    else setSnap(null)
   }, [view])
   const vars = useMemo(() => snap?.variables.filter((v) => v.role === 'measure' && v.kind !== 'empty') ?? [], [snap])
+  const set = (c: Partial<PaperTable>) => onChange({ ...t!, ...c })
+  const head = (
+    <div className="card-head">
+      <h3><Table2 size={16} /> Table 1</h3><span className="spacer" />
+      {summary && !summary.problem && <CopyButton text={summaryTableRows(summary).map((r) => r.join('\t')).join('\n')} what="Table" />}
+      <button className="btn ghost sm icon" aria-label="Remove Table 1" onClick={() => onChange(null)}><X size={14} /></button>
+    </div>
+  )
+  const source = (
+    <label className="field">Participants from
+      <select className="input" value={lost ? '' : t?.viewId} onChange={(e) => e.target.value && set({ viewId: e.target.value, visitId: null })} data-testid="table-source">
+        {lost && <option value="">Choose a figure…</option>}
+        {sources.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+      </select>
+    </label>
+  )
+  // Its saved view was deleted: there is nothing to preview, but the table can still be pointed at a figure or removed.
+  if (t && !view)
+    return (
+      <section className="paper card" aria-label="Table 1" data-testid="paper-table">
+        {head}
+        <p className="small figure-warn" style={{ marginTop: 0 }}><AlertTriangle size={13} /> The chart this table described was deleted.{sources.length ? '' : ' Add a figure first, or remove the table.'}</p>
+        {sources.length > 0 && source}
+      </section>
+    )
   if (!view || !snap) return null
   const visitIds = view.spec.selection.visitIds
   const visits = visitIds === 'all' ? snap.visits : snap.visits.filter((v) => visitIds.includes(v.id))
@@ -274,23 +320,14 @@ function TableCard({ draft, summary, views, onChange }: { draft: PaperDraft; sum
         <button className="btn" onClick={start} data-testid="paper-add-table"><Plus size={15} /> Make Table 1</button>
       </section>
     )
-  const set = (c: Partial<PaperTable>) => onChange({ ...t, ...c })
   return (
     <section className="paper card" aria-label="Table 1" data-testid="paper-table">
-      <div className="card-head">
-        <h3><Table2 size={16} /> Table 1</h3><span className="spacer" />
-        {summary && !summary.problem && <CopyButton text={summaryTableRows(summary).map((r) => r.join('\t')).join('\n')} what="Table" />}
-        <button className="btn ghost sm icon" aria-label="Remove Table 1" onClick={() => onChange(null)}><X size={14} /></button>
-      </div>
+      {head}
       <div className="row wrap" style={{ alignItems: 'flex-end', marginBottom: 10 }}>
-        {sources.length > 1 && (
-          <label className="field">Participants from
-            <select className="input" value={t.viewId} onChange={(e) => set({ viewId: e.target.value, visitId: null })}>{sources.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</select>
-          </label>
-        )}
+        {(lost ? sources.length > 0 : sources.length > 1) && source}
         {visits.length > 1 && (
           <label className="field">Visit
-            <select className="input" value={t.visitId ?? ''} onChange={(e) => set({ visitId: e.target.value || null })}><option value="">All in the figure</option>{visits.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</select>
+            <select className="input" value={visits.some((v) => v.id === t.visitId) ? t.visitId! : ''} onChange={(e) => set({ visitId: e.target.value || null })}><option value="">All in the figure</option>{visits.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</select>
           </label>
         )}
         <label className="field">Columns

@@ -88,12 +88,14 @@ describe('writePaper', () => {
     const r = await writePaper(project, images, none, dest, 'Test RA', pdf)
     expect(list(dest)).toEqual([
       'Draft.docx', 'README.md', 'figures/Figure 1.pdf', 'figures/Figure 1.png', 'figures/Figure 1.svg', 'figures/Figure 2.pdf', 'figures/Figure 2.png', 'figures/Figure 2.svg',
-      'manifest.json', 'tables/Figure 1 statistics.csv', 'tables/Figure 2A statistics.csv', 'tables/Figure 2B statistics.csv', 'tables/Table 1.csv'
+      'manifest.json', 'tables/All tests.csv', 'tables/Figure 1 statistics.csv', 'tables/Figure 2A statistics.csv', 'tables/Figure 2B statistics.csv', 'tables/Table 1.csv'
     ])
-    expect(r).toEqual({ folderName: 'paper-1', files: 13, figures: 2 })
+    expect(r).toEqual({ folderName: 'paper-1', files: 14, figures: 2 })
     const manifest = JSON.parse(readFileSync(join(dest, 'manifest.json'), 'utf8'))
     for (const f of manifest.files) expect(createHash('sha256').update(readFileSync(join(dest, f.name))).digest('hex'), f.name).toBe(f.sha256)
-    expect(manifest.files).toHaveLength(12)
+    expect(manifest.files).toHaveLength(13)
+    // The table of tests holds every p-value the methods count.
+    expect(readFileSync(join(dest, 'tables/All tests.csv'), 'utf8').trim().split('\r\n')).toHaveLength(1 + getPaper(project).text.tests.reported)
     expect(manifest.figures[1].panels.map((p: { letter: string }) => p.letter)).toEqual(['A', 'B'])
     expect(manifest.participantLevelData).toBeNull()
     // The reported analysis is in the register, once.
@@ -116,6 +118,9 @@ describe('writePaper', () => {
     const data = list(dest).filter((f) => f.startsWith('data and code/'))
     expect(data.filter((f) => f.endsWith('.csv'))).toHaveLength(2)
     for (const f of data) expect(readFileSync(join(dest, f), 'utf8')).not.toMatch(/DEMO-\d/)
+    // Its README and notebook name only files that are there.
+    const words = data.filter((f) => /README|ipynb/.test(f)).map((f) => readFileSync(join(dest, f), 'utf8')).join('\n')
+    expect(words).not.toMatch(/board\.png|NN-\*\.png|manifest\.json|with the image/)
   })
 
   it('asks for possible identifiers to be confirmed before they leave with the data', async () => {

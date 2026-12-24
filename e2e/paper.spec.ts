@@ -51,7 +51,11 @@ test('a chart becomes a figure, and the paper exports as Word, PDF, PNG and tabl
   await expect(page.getByTestId('paper-figure')).toHaveCount(1)
   await expect(page.getByTestId('figure-legend')).toContainText('(B)')
   await page.getByTestId('paper-title').fill('Synthetic demonstration')
-  await page.getByTestId('paper-title').press('Enter')
+  // Changing page while a title is still being typed keeps it
+  await page.keyboard.press('ControlOrMeta+2')
+  await expect(page.getByRole('heading', { name: 'Explore data' })).toBeVisible()
+  await page.keyboard.press('ControlOrMeta+6')
+  await expect(page.getByTestId('paper-title')).toHaveValue('Synthetic demonstration')
   await page.getByTestId('paper-add-table').click()
   await expect(page.getByTestId('paper-table').locator('table')).toBeVisible()
   await expect(page.getByTestId('paper-results')).toBeVisible()
@@ -76,7 +80,7 @@ test('a chart becomes a figure, and the paper exports as Word, PDF, PNG and tabl
   await expect(page.getByTestId('paper-export-dialog')).toHaveCount(0, { timeout: 30000 })
   const folder = join(out, readdirSync(out)[0])
   const files = walk(folder)
-  for (const f of ['Draft.docx', 'README.md', 'manifest.json', join('figures', 'Figure 1.pdf'), join('figures', 'Figure 1.png'), join('figures', 'Figure 1.svg'), join('tables', 'Table 1.csv')]) expect(files).toContain(f)
+  for (const f of ['Draft.docx', 'README.md', 'manifest.json', join('figures', 'Figure 1.pdf'), join('figures', 'Figure 1.png'), join('figures', 'Figure 1.svg'), join('tables', 'Table 1.csv'), join('tables', 'All tests.csv')]) expect(files).toContain(f)
   expect(files.some((f) => f.includes('data and code'))).toBe(false) // only when asked for
 
   // One PDF page at the printed size, with vector text
@@ -108,6 +112,16 @@ test('a chart becomes a figure, and the paper exports as Word, PDF, PNG and tabl
   expect(ids.filter((id) => new RegExp(`(^|[^\\w-])${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\w-])`).test(all))).toEqual([])
   expect(existsSync(join(folder, 'data and code'))).toBe(false)
   expect((await invoke<{ blocked: unknown[] }>(page, 'app:networkLog')).blocked).toEqual([])
+
+  // Taking out the chart Table 1 describes is pointed out, and another figure can be chosen for it
+  await page.getByRole('button', { name: 'Split panels' }).click()
+  await expect(page.getByTestId('paper-figure')).toHaveCount(2)
+  await page.getByRole('button', { name: 'Remove Figure 1' }).click()
+  await expect(page.getByTestId('paper-figure')).toHaveCount(1)
+  await expect(page.getByTestId('paper-checks')).toContainText('Table 1 describes a chart that is not in the paper')
+  await page.getByTestId('table-source').selectOption({ index: 1 })
+  await expect(page.getByTestId('paper-checks')).not.toContainText('Table 1 describes a chart')
+  await expect(page.getByTestId('paper-table').locator('table')).toBeVisible()
   if (process.env.BARI_KEEP_PAPER) console.log(`PAPER ${folder}`)
   await app.close()
 })

@@ -3,7 +3,8 @@
 // Pure: snapshots, pseudonyms and images are handed in by the main process, which also writes the files.
 
 import type { ChartConfig, ChartStyle, DatasetSnapshot, SelectionSpec, VariableInfo } from './types'
-import { computeSelection, describeFilter, getObservation, type SelectionResult } from './selection'
+import { overlaysAllowed } from './analysisRun'
+import { computeSelection, describeFilter, filterVariables, getObservation, type SelectionResult } from './selection'
 import { distributionData, numericColumn, scatterData } from './chartData'
 import { transformParams, transformedVariable, type TransformId } from './transforms'
 import { normalizeChart } from './chartStyle'
@@ -12,6 +13,7 @@ import { heatmapData } from './matrix'
 import { toCsv } from './csv'
 import { axisTitle, label, qcPolicyText } from './labels'
 import { shortFingerprint } from './provenance'
+import { countOf } from './reportFormat'
 import { CATEGORIES, DIVERGING, DRAWING, HISTOGRAM_BINS, IMPORTS, JITTER, LINEAR_FIT, MEAN_CI, TRANSFORM, VALUES, comment, py } from './boardNotebookPython'
 
 export const BOARD_EXPORT_SCHEMA = 'bari-board-notebook/1'
@@ -60,6 +62,8 @@ export interface BoardPackageInput {
   cards: BoardCardInput[]
   /** PNG bytes as base64 (no data: prefix) by card id, as drawn in the app. Optional: a preview builds without them. */
   images?: Record<string, string>
+  /** Part of a paper export: the images and the manifest are elsewhere in that folder, so the text does not promise them here. */
+  inPaper?: boolean
   /** The whole board as a base64 PNG. */
   boardImage?: string | null
 }
@@ -320,9 +324,12 @@ plot_data["overlays_drawn"] = bool(SHOW_MEAN_CI and independent)
 if SHOW_MEAN_CI and not independent:
     print("Mean ± 95% CI not drawn: some participants contribute more than one visit. Restrict the selection to one visit.")
 if SHOW_MEAN_CI and independent:
-    for i, g in enumerate(plot_data["groups"]):
-        ci = mean_ci(g["points"])
-        if ci:
+    for i, g in enumerate(order):
+        values = y[(groups == g) & y.notna()]  # every value of the group, as in the app's results text
+        ci = mean_ci(values)
+        if ci and Y_SCALE == "log" and ((values <= 0).any() or ci[1] <= 0):
+            print(f"Mean ± 95% CI not drawn for {g}: the log axis cannot show a value or an interval at zero or below.")
+        elif ci:
             ax.errorbar([i + 0.32], [ci[0]], yerr=[[ci[0] - ci[1]], [ci[2] - ci[0]]], fmt="o", color=STYLE["fit"], capsize=5, zorder=4)
 
 ax.set_xticks(range(len(order)), [f"{g}\\nn = {d['n']}" for g, d in zip(order, plot_data["groups"])])
@@ -385,7 +392,7 @@ else:
         ax.legend(title=GROUP_TITLE, loc="upper left", bbox_to_anchor=(1.01, 1), frameon=False)
     SUBTITLE += f" · bin width {width:g} (Freedman-Diaconis, rounded)"
 ax.set_xlabel(TITLE)
-ax.set_ylabel("Participants")
+ax.set_ylabel(${py(overlaysAllowed(data.groups.flatMap((x) => x.points)) ? 'Participants' : 'Observations')})
 titles(fig, TITLE, SUBTITLE)
 if plot_data["transform_dropped"]:
     print(f"{plot_data['transform_dropped']} value(s) cannot be transformed and are left out of this chart.")
@@ -751,24 +758,23 @@ export function buildBoardPackage(input: BoardPackageInput): BoardPackage {
     const filter = describeFilter(sel.ctx, spec.filter)
     const ctx: CodeContext = {
       number, name: view.name, boardName: input.boardName, csvPath, sel, spec, chart, type, byKey, view, fingerprint: card.fingerprint,
-      subtitle: `n = ${sel.participantIds.length} · ${filter === 'All rows' ? 'no cohort filter' : filter} · QC: ${qcPolicyText(spec.qc.exclude)}`,
+      subtitle: `n = ${sel.rows.length === sel.participantIds.length ? '' : `${countOf(sel.rows.length, 'row')} · `}${countOf(sel.participantIds.length, 'participant')} · ${filter === 'All rows' ? 'no cohort filter' : filter} · QC: ${qcPolicyText(spec.qc.exclude)}`,
       width: Math.round(Math.max(6, Math.min(14, card.w / 90)) * 10) / 10,
       height: Math.round(Math.max(4.2, Math.min(10, (card.h - 40) / 90)) * 10) / 10
     }
     const code = { distribution: distributionCode, histogram: histogramCode, scatter: scatterCode, pca: pcaCode, correlation: correlationCode, heatmap: heatmapCode, table: tableCode }[type](ctx)
     const data = chartCsv(sel, keys, input.keyFor)
     const image = type !== 'table' && input.images?.[card.id] ? `charts/${slug}.png` : null
-    for (const k of keys) {
-      const v = byKey.get(k)!
-      if (v.quasiIdentifier) quasi.set(k, label(v))
-    }
+    // The cohort filter is written into the notebook and the code, so a possible identifier it tests leaves too.
+    const identifying = [...new Set([...keys, ...filterVariables(spec.filter)])].filter((k) => byKey.get(k)?.quasiIdentifier)
+    for (const k of identifying) quasi.set(k, label(byKey.get(k)!))
     for (const row of sel.rows) allParticipants.add(`${snapshot.datasetVersionId}\u0000${snapshot.rows[row].participantId}`)
     rows += sel.rows.length
     files[csvPath] = data
     files[`charts/${slug}.py`] = `${code.replace(/\n?plt\.show\(\)\n$/, '\nplt.show()\n')}`
     charts.push({
       cardId: card.id, number, name: view.name, type, slug, data: csvPath, code: `charts/${slug}.py`, image, rows: sel.rows.length,
-      participants: sel.participantIds.length, variables: keys, quasiIdentifiers: keys.filter((k) => byKey.get(k)!.quasiIdentifier),
+      participants: sel.participantIds.length, variables: keys, quasiIdentifiers: identifying,
       datasetVersionNumber: view.datasetVersionNumber, metadataVersion: view.metadataVersion, fingerprint: card.fingerprint
     })
     const visits = spec.visitIds === 'all' ? 'all visits' : spec.visitIds.map((id) => visitName(snapshot, id)?.name ?? id).join(', ')
@@ -795,7 +801,7 @@ export function buildBoardPackage(input: BoardPackageInput): BoardPackage {
     '',
     `Exported from the BARI-CNS Research Workspace ${input.appVersion} on ${input.createdAt.slice(0, 10)}. ${charts.length} chart(s)${notes ? `, ${notes} note(s)` : ''}; ${versions.join(', ') || 'no charts'}.`,
     '',
-    'Each chart has a short description with the image the app drew, then a code cell that redraws it from `data/`. Every code cell stands alone: paste it into any notebook and set `DATA_DIR` to this folder.',
+    `Each chart has a short description${input.inPaper ? '' : ' with the image the app drew'}, then a code cell that redraws it from \`data/\`. Every code cell stands alone: paste it into any notebook and set \`DATA_DIR\` to this folder.`,
     '',
     '- Needs Python 3 with pandas, numpy and matplotlib (scipy only for fit lines and confidence intervals).',
     '- The CSV for each chart holds exactly the rows its saved selection includes. The cohort filter was applied in the app and is described above each cell; the QC policy is applied in the code (`QC_EXCLUDE`).',
@@ -836,18 +842,18 @@ export function buildBoardPackage(input: BoardPackageInput): BoardPackage {
 function readme(input: BoardPackageInput, charts: BoardChartEntry[], skipped: BoardPackage['skipped'], notes: number, notebookName: string): string {
   return `# ${input.boardName}
 
-Board export from the BARI-CNS Research Workspace ${input.appVersion}, ${input.createdAt.slice(0, 10)}.
+${input.inPaper ? 'Data and code behind the figures of a paper draft' : 'Board export'} from the BARI-CNS Research Workspace ${input.appVersion}, ${input.createdAt.slice(0, 10)}.${input.inPaper ? ' The figures, tables and manifest are in the folder above.' : ''}
 
 ## Files
 
 | File | What it is |
 |---|---|
-| \`${notebookName}\` | Jupyter notebook: for each chart, the image the app drew and a code cell that redraws it${notes ? '; board notes as text' : ''} |
+| \`${notebookName}\` | Jupyter notebook: for each chart, ${input.inPaper ? 'a description' : 'the image the app drew'} and a code cell that redraws it${notes ? '; board notes as text' : ''} |${input.inPaper ? '' : `
 | \`board.png\` | The whole board |
-| \`charts/NN-*.png\` | Each chart as drawn in the app |
+| \`charts/NN-*.png\` | Each chart as drawn in the app |`}
 | \`charts/NN-*.py\` | The same code as the notebook cell, to paste or run on its own |
-| \`data/NN-*.csv\` | The rows each chart uses, and only the variables it uses |
-| \`manifest.json\` | Dataset and metadata versions, fingerprints and SHA-256 of every file |
+| \`data/NN-*.csv\` | The rows each chart uses, and only the variables it uses |${input.inPaper ? '' : `
+| \`manifest.json\` | Dataset and metadata versions, fingerprints and SHA-256 of every file |`}
 
 ## Running the code
 

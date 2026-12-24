@@ -4,17 +4,17 @@
 
 import type { ChartConfig, DatasetSnapshot, SelectionSpec, VariableInfo } from './types'
 import { normalizeChart } from './chartStyle'
-import { computeSelection, describeFilter, type SelectionResult } from './selection'
-import { distributionData, histogramBins, scatterData, type PlotPoint } from './chartData'
+import { computeSelection, describeFilter, getObservation, isUsable, type SelectionResult } from './selection'
+import { distributionData, histogramBins, isSpecialGroup, scatterData, type PlotPoint } from './chartData'
 import { transformedVariable } from './transforms'
-import { analyseDistribution, analyseScatter, distributionTests, overlaysAllowed, scatterTests, type TestEntry } from './analysisRun'
+import { analyseDistribution, analyseScatter, distributionTests, meanMarker, overlaysAllowed, scatterTests, type TestEntry } from './analysisRun'
 import { repeatInfo, visitsOfRows, type RepeatInfo } from './independence'
 import { biplotVectors, pcaPlot } from './pca'
 import { correlationFromSelection, heatmapData } from './matrix'
 import { label, unitText } from './labels'
 import { effectiveType, type EffectiveType } from './boardNotebook'
 import { countOf, listText, num } from './reportFormat'
-import { distributionResultText, distributionTable, distributionTestText, scatterResultText, scatterTable, scatterTestText, type MethodKey } from './reportText'
+import { logOf, distributionResultText, distributionTable, distributionTestText, scatterResultText, scatterTable, scatterTestText, type MethodKey } from './reportText'
 
 export interface PanelContent {
   type: EffectiveType
@@ -47,7 +47,6 @@ export interface PanelContent {
   problem: string | null
 }
 
-const isGap = (l: string) => l.startsWith('(')
 const flagCounts = (pts: Pick<PlotPoint, 'flagged' | 'unresolved'>[]) => ({ flagged: pts.filter((p) => p.flagged).length, unresolved: pts.filter((p) => p.unresolved && !p.flagged).length })
 const outside = (v: number, min: number | null, max: number | null) => (min !== null && v < min) || (max !== null && v > max)
 
@@ -63,8 +62,9 @@ function leftOut(parts: { n: number; what: string }[]): string[] {
   return shown.length ? [`Not shown: ${listText(shown.map((p) => `${p.n} ${p.what}`))}.`] : []
 }
 
-function scopeSentences(sel: SelectionResult, spec: SelectionSpec): string[] {
-  const visits = visitsOfRows(sel.ctx.snapshot, sel.rows)
+/** Visits and filter, from the rows the panel uses: a measure taken at one visit is not pooled across the others. */
+function scopeSentences(sel: SelectionResult, spec: SelectionSpec, rows: number[]): string[] {
+  const visits = visitsOfRows(sel.ctx.snapshot, rows)
   const out: string[] = []
   if (visits.length === 1) out.push(`Data are from ${visits[0].name}.`)
   else if (visits.length > 1) out.push(`Data are pooled across ${visits.length} visits (${listText(visits.map((v) => v.name))}).`)
@@ -84,6 +84,20 @@ export function panelContent(snapshot: DatasetSnapshot, spec: SelectionSpec, cha
   return { ...c, title: oneLine(c.title), legend: c.legend.map(oneLine), results: c.results.map(oneLine), censored: c.censored.map(oneLine), table: c.table?.map((r) => r.map(oneLine)) ?? null }
 }
 
+/** A variable's curated description: a later change to any of it changes an axis title, a legend or the methods. */
+export const variableState = (v: VariableInfo) => [v.key, label(v), v.meta.unit.value, v.meta.unit.status, v.meta.specimen.value, v.meta.assay.value, v.meta.definition.value, v.quasiIdentifier]
+
+/** Everything a panel shows or its text draws on, as one string. Two versions differ when curation changed any of it. */
+export function shownState(snapshot: DatasetSnapshot, spec: SelectionSpec, content: PanelContent): string {
+  const sel = computeSelection(snapshot, spec)
+  const mark = (row: number, v: VariableInfo) => {
+    const o = getObservation(sel.ctx, row, v.index)
+    if (!isUsable(o)) return 0
+    return o.flags.some((f) => f.category === 'unresolved_highlight') ? 2 : o.flags.some((f) => f.category) ? 3 : 1
+  }
+  return JSON.stringify([content.title, content.legend, content.results, content.variables.map(variableState), sel.rows.map((r) => [r, ...content.variables.map((v) => mark(r, v))])])
+}
+
 function describePanel(snapshot: DatasetSnapshot, spec: SelectionSpec, chartIn: ChartConfig): PanelContent {
   const chart = normalizeChart(chartIn)
   const byKey = new Map(snapshot.variables.map((v) => [v.key, v]))
@@ -97,7 +111,6 @@ function describePanel(snapshot: DatasetSnapshot, spec: SelectionSpec, chartIn: 
     type, title: '', legend: [], results: [], table: null, tests: [], methods: [], variables: [], quantities: [], rows: sel.rows.length, participants: sel.participantIds.length,
     repeats: repeatInfo(snapshot, sel.rows), blocked: false, censored: [], flagged: 0, unresolved: 0, groupSizes: [], hiddenByAxes: 0, problem: null
   }
-  const scope = scopeSentences(sel, spec)
   if (!sel.rows.length) return { ...base, title: measure ? label(measure) : 'Empty selection', problem: 'No row matches this selection.' }
 
   if (type === 'distribution' || type === 'histogram') {
@@ -111,6 +124,7 @@ function describePanel(snapshot: DatasetSnapshot, spec: SelectionSpec, chartIn: 
     const res = analyseDistribution(data)
     const drawn = data.groups.flatMap((g) => g.points)
     const rep = repeatInfo(snapshot, drawn.map((p) => p.row))
+    const scope = scopeSentences(sel, spec, data.groups.flatMap((g) => [...g.points, ...g.nonPositiveHidden]).map((p) => p.row))
     const asked = chart.analysis.requested
     const beyond = hist ? 0 : drawn.filter((p) => outside(p.value, chart.yMin, chart.yMax)).length
     const nonPositive = data.groups.reduce((s, g) => s + g.nonPositiveHidden.length, 0)
@@ -121,14 +135,20 @@ function describePanel(snapshot: DatasetSnapshot, spec: SelectionSpec, chartIn: 
       legend.push(`Histogram of ${label(shown)} (${unitText(shown)})${bins ? `, bin width ${+bins.width.toPrecision(6)}` : ''}${group ? `; bars are stacked by ${label(group)}` : ''}.`)
     } else {
       legend.push(`${pointSentence(rep)} Boxes show the median and quartiles; whiskers show the minimum and maximum.`)
-      if (asked && chart.analysis.meanCi && overlaysAllowed(drawn)) legend.push('The filled circle and bar beside each box show the mean and its 95% confidence interval.')
+      const boxes = data.groups.filter((g) => g.summary.n && !(scale === 'log' && g.nonPositiveHidden.length))
+      const markers = asked && chart.analysis.meanCi && overlaysAllowed(drawn) ? boxes.map((g) => ({ g, m: meanMarker(g, scale) })) : []
+      if (markers.some((x) => x.m)) legend.push('The filled circle and bar beside each box show the mean and its 95% confidence interval.')
+      const belowZero = scale === 'log' ? markers.filter((x) => !x.m && meanMarker(x.g, 'linear')).map((x) => x.g.label) : []
+      if (belowZero.length) legend.push(`No mean is drawn ${group ? `for ${listText(belowZero)} ` : ''}because its 95% confidence interval reaches zero or below.`)
+      const cut = boxes.some((g) => [g.summary.min, g.summary.max].some((v) => v !== null && outside(v, chart.yMin, chart.yMax))) || markers.some(({ m }) => m && (outside(m.lower, chart.yMin, chart.yMax) || outside(m.upper, chart.yMin, chart.yMax)))
+      if (cut) legend.push(`Boxes${markers.some((x) => x.m) ? ', whiskers and means' : ' and whiskers'} are cut at the axis limits.`)
       if (colorBy) legend.push(`Colours show ${label(colorBy)}.`)
       if (scale === 'log') legend.push('The y axis is logarithmic.')
     }
     if (scale === 'log' && data.groups.some((g) => g.nonPositiveHidden.length)) legend.push('No box is drawn for a group with a zero or negative value.')
     if (group) {
-      const named = data.groups.filter((g) => !isGap(g.label))
-      const without = data.groups.filter((g) => isGap(g.label)).reduce((s, g) => s + g.summary.n, 0)
+      const named = data.groups.filter((g) => !isSpecialGroup(g.label))
+      const without = data.groups.filter((g) => isSpecialGroup(g.label)).reduce((s, g) => s + g.summary.n, 0)
       legend.push(`${named.length ? `n = ${named.map((g) => `${g.summary.n} (${g.label})`).join(', ')}` : 'No group has a value'}${without ? `; ${without} without a usable value for ${label(group)} ${without === 1 ? 'is' : 'are'} shown separately${asked && !res.blocked ? ' and not tested' : ''}` : ''}.`)
     } else legend.push(`n = ${data.groups.reduce((s, g) => s + g.summary.n, 0)}.`)
     legend.push(...scope, ...data.transformNotes)
@@ -156,7 +176,7 @@ function describePanel(snapshot: DatasetSnapshot, spec: SelectionSpec, chartIn: 
       quantities: [measure.key],
       repeats: rep,
       censored: data.groups.filter((g) => g.censoring.biased).map((g) => (group ? `${label(measure)}, ${g.label}` : label(measure))),
-      groupSizes: group ? data.groups.filter((g) => g.summary.n > 0 && !isGap(g.label)).map((g) => ({ label: g.label, n: g.summary.n })) : [],
+      groupSizes: group ? data.groups.filter((g) => g.summary.n > 0 && !isSpecialGroup(g.label)).map((g) => ({ label: g.label, n: g.summary.n })) : [],
       hiddenByAxes: beyond + nonPositive,
       problem: drawn.length ? null : 'No usable value to draw.'
     }
@@ -170,6 +190,7 @@ function describePanel(snapshot: DatasetSnapshot, spec: SelectionSpec, chartIn: 
     const res = analyseScatter(data, chart)
     const asked = chart.analysis.requested
     const rep = repeatInfo(snapshot, data.points.map((p) => p.row))
+    const scope = scopeSentences(sel, spec, [...data.points, ...data.hidden].map((p) => p.row))
     const beyond = data.points.filter((p) => outside(p.x, chart.xMin, chart.xMax) || outside(p.y, chart.yMin, chart.yMax)).length
     const flags = flagCounts(data.points)
     const legend = [`${pointSentence(rep)} n = ${countOf(data.points.length, 'complete pair')}.`]
@@ -202,7 +223,7 @@ function describePanel(snapshot: DatasetSnapshot, spec: SelectionSpec, chartIn: 
       results: [asked && !res.blocked ? `${label(y)} and ${label(x)}: ${scatterResultText(res)}` : `${label(y)} and ${label(x)}: ${countOf(data.points.length, 'complete pair')}; no association test was run.`],
       table: asked && !res.blocked ? scatterTable(res) : null,
       tests: asked ? scatterTests(res, { x: label(x), y: label(y) }) : [],
-      methods: asked && !res.blocked ? ['correlation', ...(res.fit ? (['regression'] as MethodKey[]) : [])] : [],
+      methods: asked && !res.blocked ? ['correlation', ...(res.fit ? (['regression'] as MethodKey[]) : []), ...(logOf(res) ? (['logAxis'] as MethodKey[]) : [])] : [],
       variables: [measure, compare, ...(color ? [color] : [])],
       quantities: [measure.key, compare.key],
       repeats: rep,
@@ -213,6 +234,9 @@ function describePanel(snapshot: DatasetSnapshot, spec: SelectionSpec, chartIn: 
   }
 
   const vars = chart.variableSet.map((k) => byKey.get(k)).filter((v): v is VariableInfo => !!v)
+  /** Selected rows with at least this many usable numbers among the chosen measures. */
+  const rowsWith = (least: number) =>
+    sel.rows.filter((r) => vars.filter((v) => { const o = getObservation(sel.ctx, r, v.index); return isUsable(o) && o.value.k === 'number' }).length >= least)
   if (type === 'pca') {
     const plot = pcaPlot(sel, vars, color?.index ?? null)
     const r = plot.result
@@ -227,7 +251,7 @@ function describePanel(snapshot: DatasetSnapshot, spec: SelectionSpec, chartIn: 
       legend: r ? [
         `Scores on the first two components (${pct(0)} and ${pct(1)} of the variance). ${pointSentence(rep)} n = ${plot.points.length}.`,
         `Measures, standardised: ${namesText(vars)}.`,
-        ...(color ? [`Colours show ${label(color)}.`] : []), ...(arrows ? [arrows] : []), ...scope,
+        ...(color ? [`Colours show ${label(color)}.`] : []), ...(arrows ? [arrows] : []), ...scopeSentences(sel, spec, plot.input.rows),
         ...leftOut([{ n: plot.input.dropped, what: 'without a usable value for every measure' }]), ...flagSentence(flags.flagged, flags.unresolved)
       ] : [],
       results: r ? [`The first two components of ${countOf(vars.length, 'measure')} explained ${pct(0)} and ${pct(1)} of the variance (n = ${plot.points.length} complete observations).`] : [],
@@ -247,7 +271,7 @@ function describePanel(snapshot: DatasetSnapshot, spec: SelectionSpec, chartIn: 
       title: `${name} correlations among ${countOf(vars.length, 'measure')}`,
       legend: [
         `${name} correlation coefficients for each pair of measures, using pairwise complete observations (n = ${lo === hi ? lo : `${lo} to ${hi}`} per pair). No p-values were computed.`,
-        ...(undefinedPairs ? [`Grey: ${countOf(undefinedPairs, 'pair')} with fewer than 3 complete observations or no spread.`] : []), ...scope
+        ...(undefinedPairs ? [`Grey: ${countOf(undefinedPairs, 'pair')} with fewer than 3 complete observations or no spread.`] : []), ...scopeSentences(sel, spec, rowsWith(2))
       ],
       results: [], methods: ['correlationMatrix'], variables: vars, quantities: vars.map((v) => v.key), problem: vars.length < 2 ? 'Fewer than two measures.' : null
     }
@@ -260,7 +284,7 @@ function describePanel(snapshot: DatasetSnapshot, spec: SelectionSpec, chartIn: 
       title: `Heatmap of ${countOf(vars.length, 'measure')}`,
       legend: [
         `Rows are ${base.repeats.repeated ? `observations (${base.repeats.rows} from ${base.repeats.participants} participants)` : `participants (n = ${h.rows.length})`}; columns are measures. Colour is the z-score of each measure, capped at ±3 SD.`,
-        ...(color ? [`The first column shows ${label(color)}.`] : []), ...scope,
+        ...(color ? [`The first column shows ${label(color)}.`] : []), ...scopeSentences(sel, spec, rowsWith(1)),
         ...(h.missingCells ? [`Grey: ${countOf(h.missingCells, 'cell')} without a usable value.`] : []),
         ...(flagged ? [`Outlined cells (${flagged}) carry a quality-control flag and are included.`] : [])
       ],

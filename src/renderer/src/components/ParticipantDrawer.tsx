@@ -65,10 +65,16 @@ export function ParticipantDrawer() {
                           {rows.map((r) => {
                             const o = getObservation(sel.ctx, r.index, v.index)
                             return (
-                              <td key={r.index} className="cell num" onClick={() => { useStore.getState().inspect({ row: r.index, variable: v.index }); open(null) }}>
-                                {o.value.k === 'missing' ? <span className="muted">—</span> : displayValue(o.value)}
-                                {o.flags.some((f) => f.category && f.category !== 'unresolved_highlight') && <span className="cellflag" />}
-                                {o.flags.some((f) => f.category === 'unresolved_highlight') && <span className="cellflag unresolved" />}
+                              <td key={r.index} className="cell num">
+                                <button
+                                  className="cell-btn"
+                                  onClick={() => { useStore.getState().inspect({ row: r.index, variable: v.index }); open(null) }}
+                                  title={`Inspect the source of ${label(v)} at ${snapshot.visits.find((x) => x.id === r.visitId)?.name ?? 'this visit'}`}
+                                >
+                                  {o.value.k === 'missing' ? <span className="muted" aria-label="missing">—</span> : displayValue(o.value)}
+                                  {o.flags.some((f) => f.category && f.category !== 'unresolved_highlight') && <span className="cellflag" role="img" aria-label="QC flag" title="QC flag" />}
+                                  {o.flags.some((f) => f.category === 'unresolved_highlight') && <span className="cellflag unresolved" role="img" aria-label="Unresolved formatting" title="Unresolved formatting" />}
+                                </button>
                               </td>
                             )
                           })}

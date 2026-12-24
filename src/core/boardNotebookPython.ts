@@ -2,6 +2,7 @@
 // self-contained: pasted on its own into any notebook it runs once DATA_DIR points at the exported folder.
 // Everything here mirrors a function in src/core (named in each docstring); tests/boardNotebookPython.test.ts runs the
 // generated code and compares what it draws with the app's numbers.
+import { MISSING_GROUP, QC_EXCLUDED_GROUP } from './chartData'
 
 /** A Python literal for a JSON-like value. JSON string escapes are valid Python string escapes. */
 export function py(v: unknown): string {
@@ -57,19 +58,24 @@ def unresolved(key):
 
 /** Category labels and colours (src/core/chartData.ts categoryLabel, orderedCategories; chartOptions categoryColors). */
 export const CATEGORIES = String.raw`
+MISSING_GROUP = "${MISSING_GROUP}"
+QC_EXCLUDED_GROUP = "${QC_EXCLUDED_GROUP}"
+SPECIAL_GROUPS = {MISSING_GROUP, QC_EXCLUDED_GROUP}  # a real category may start with a bracket too, such as "(placebo)"
+
+
 def category(key):
     """Category label as the app shows it: the source text, trimmed. Missing and QC-excluded values get their own labels."""
     kind = df[key + "__kind"]
     raw = df[key + "__raw"].str.replace(r"^'(?=[=+\-@\t\r])", "", regex=True).str.strip()
     excluded = _qc(key).map(lambda c: bool(c & QC_EXCLUDE)) & (kind != "missing")
-    return raw.mask(kind == "missing", "(missing group value)").mask(excluded, "(group value QC-excluded)")
+    return raw.mask(kind == "missing", MISSING_GROUP).mask(excluded, QC_EXCLUDED_GROUP)
 
 
 def ordered(labels, known):
-    """Categories in the app's order; any the app did not see are added in natural order, bracketed labels last."""
+    """Categories in the app's order; any the app did not see are added in natural order, missing and excluded last."""
     present = list(dict.fromkeys(labels))
     natural = lambda s: [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
-    extra = sorted((c for c in present if c not in known), key=lambda s: (s.startswith("("), natural(s)))
+    extra = sorted((c for c in present if c not in known), key=lambda s: (s in SPECIAL_GROUPS, natural(s)))
     return [c for c in known if c in present] + extra
 
 
@@ -78,8 +84,8 @@ OKABE_ITO = ["#0072B2", "#E69F00", "#009E73", "#D55E00", "#CC79A7", "#56B4E9", "
 
 def category_colours(categories):
     """Okabe-Ito colours in category order; missing and excluded labels are grey."""
-    named = [c for c in categories if not c.startswith("(")]
-    return {c: "#b0b7c3" if c.startswith("(") else OKABE_ITO[named.index(c) % len(OKABE_ITO)] for c in categories}
+    named = [c for c in categories if c not in SPECIAL_GROUPS]
+    return {c: "#b0b7c3" if c in SPECIAL_GROUPS else OKABE_ITO[named.index(c) % len(OKABE_ITO)] for c in categories}
 `
 
 /** Display transforms (src/core/transforms.ts buildTransform). */

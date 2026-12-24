@@ -7,7 +7,7 @@ import { classifyValue } from '@core/values'
 import { emptyFilter, type ChartConfig, type DatasetSnapshot, type SavedViewSpec, type SelectionSpec } from '@core/types'
 import { panelContent } from '@core/figureText'
 import { summaryTable, summaryTableRows } from '@core/summaryTable'
-import { buildPaper, emptyPaper, normalizePaper, printStyle, type PaperDraft, type PaperView } from '@core/paper'
+import { buildPaper, emptyPaper, normalizePaper, printStyle, testRows, type PaperDraft, type PaperView } from '@core/paper'
 import { paperBlocks } from '@core/paperDocument'
 import { buildDocx, xmlText } from '@core/docx'
 import { assertPlainSvg, composeFigure, figureSizeMm, layoutFigure, mmToPx, pngScale, pngSize, withPngDpi } from '@core/figureSize'
@@ -58,9 +58,23 @@ describe('report numbers', () => {
     expect(countPercent(1, 3)).toBe('1 (33%)')
     expect(listText(['a', 'b', 'c'])).toBe('a, b and c')
   })
+  it('never rounds away a difference in very large or very small numbers', () => {
+    expect([num(1010345, decimalsFor(668)), num(995267.4, decimalsFor(668))]).toEqual(['1010345', '995267'])
+    expect(decimalsFor(3e-7)).toBe(8)
+    expect([num(2.1e-6, 8), num(-3.04e-7, 8), num(0, 8)]).toEqual(['2.10 × 10⁻⁶', '−3.0 × 10⁻⁷', '0.000000'])
+    expect(num(1.5e16, 0)).toBe('1.500000000000000 × 10¹⁶')
+  })
 })
 
 describe('panelContent', () => {
+  it('treats a real category that starts with a bracket as a group, not as missing', () => {
+    const s = small()
+    s.values[1] = s.values[1].map((v) => (v.k === 'text' && v.raw === 'A' ? classifyValue('(placebo)') : v))
+    s.variables[1].categories = ['(placebo)', 'B']
+    const c = panelContent(s, sel(), chart({}))
+    expect(c.legend.join(' ')).toContain('n = 3 ((placebo)), 3 (B).')
+    expect(c.groupSizes).toEqual([{ label: '(placebo)', n: 3 }, { label: 'B', n: 3 }])
+  })
   it('says what is drawn, who is left out and what is flagged', () => {
     const c = panelContent(small(), sel(), chart({}))
     expect(c.title).toBe('CRP (serum) by Arm')
@@ -90,6 +104,30 @@ describe('panelContent', () => {
     expect(pooled.legend.join(' ')).toContain('8 observations from 6 participants')
     expect(pooled.legend.join(' ')).toContain('No test is reported')
     expect(JSON.stringify([pooled.legend, pooled.results])).not.toMatch(/p [=<>]/)
+  })
+
+  it('names only the visits its values come from', () => {
+    // CRP missing at Month 6: with every visit selected, the figure still shows Baseline only and pools nothing.
+    const s = small()
+    s.values[0] = s.values[0].map((v, i) => (i >= 8 ? classifyValue(null) : v))
+    const legend = panelContent(s, sel({ visitIds: 'all' }), chart({})).legend.join(' ')
+    expect(legend).toContain('Data are from Baseline.')
+    expect(legend).not.toContain('pooled')
+    for (const type of ['correlation', 'heatmap'] as const) {
+      s.values[2] = s.values[2].map((v, i) => (i >= 8 ? classifyValue(null) : v))
+      expect(panelContent(s, sel({ visitIds: 'all' }), chart({ type, variableSet: ['crp', 'smoker'] })).legend.join(' '), type).toContain('Data are from Baseline.')
+    }
+  })
+
+  it('says when a correlation uses log10 values', () => {
+    const s = small()
+    s.values[2] = [1, 2, 4, 8, 16, 32, 64, 128, 1, 1].map((v) => classifyValue(v))
+    const log = panelContent(s, sel(), chart({ type: 'scatter', compareKey: 'smoker', xScale: 'log', yScale: 'log', analysis: asked }))
+    expect(log.results.join(' ')).toMatch(/Pearson's r\(4\) = [^;]*\(log10 of both measures\); Spearman/)
+    expect(log.methods).toContain('logAxis')
+    const linear = panelContent(s, sel(), chart({ type: 'scatter', compareKey: 'smoker', analysis: asked }))
+    expect(linear.results.join(' ')).not.toContain('log10')
+    expect(linear.methods).not.toContain('logAxis')
   })
 
   it('counts values hidden by a log axis or axis limits', () => {
@@ -142,7 +180,9 @@ describe('summaryTable', () => {
 const view = (id: string, c: Partial<ChartConfig>, s: Partial<SelectionSpec> = {}): PaperView => ({
   id, name: id, datasetVersionNumber: 3, metadataVersion: 5, spec: { schema: 1, selection: sel(s), chart: chart(c), transformations: [], missingDataPolicy: 'exclude' } as SavedViewSpec
 })
-const views = [view('box', { analysis: asked }), view('plain', {}), view('pooled', { analysis: asked }, { visitIds: 'all' }), view('table', { type: 'table', tableColumns: ['crp'] }), view('dose', { measureKey: 'smoker' })]
+const bySex = { type: 'group' as const, id: 'r', op: 'and' as const, children: [{ type: 'cond' as const, id: 'c', variableKey: 'arm', test: { kind: 'in' as const, values: ['A'] }, onMissing: 'exclude' as const }] }
+const views = [view('hist', { analysis: asked, distStyle: 'histogram' }), view('xy', { type: 'scatter', compareKey: 'smoker' }), view('corr', { type: 'correlation', variableSet: ['crp', 'smoker'] }), view('heat', { type: 'heatmap', variableSet: ['crp', 'smoker'] }), view('filtered', { groupKey: null }, { filter: bySex }), view('later', {}, { visitIds: ['v1'] }), { ...view('old', {}), datasetVersionNumber: 2, spec: { ...view('old', {}).spec, selection: sel({ datasetVersionId: 'd0' }) } },
+  view('box', { analysis: asked }), view('plain', {}), view('pooled', { analysis: asked }, { visitIds: 'all' }), view('table', { type: 'table', tableColumns: ['crp'] }), view('dose', { measureKey: 'smoker' })]
 const build = (draft: Partial<PaperDraft>, o: { current?: DatasetSnapshot; tests?: number } = {}) =>
   buildPaper({
     draft: { ...emptyPaper(), ...draft }, viewOf: (id) => views.find((v) => v.id === id) ?? null,
@@ -181,6 +221,56 @@ describe('buildPaper', () => {
     const renamed = small()
     renamed.variables[0].meta.displayLabel = confirmed('C-reactive protein')
     expect(ids(build({ figures: [fig('f1', ['plain'])] }, { current: renamed }))).toContain('stale-f1-plain')
+  })
+
+  it('notices a later unit, definition, label or exclusion on every kind of chart', () => {
+    const edits: [string, (s: DatasetSnapshot) => void][] = [
+      ['unit', (s) => { s.variables[2].meta.unit = confirmed('mg') }],
+      ['definition', (s) => { s.variables[2].meta.definition = confirmed('Smokes daily') }],
+      ['label', (s) => { s.variables[2].meta.displayLabel = confirmed('Smoker') }],
+      ['exclusion', (s) => { s.flags.push({ row: 1, variable: 2, kind: 'curator_exclusion', status: 'curator_confirmed', category: 'curator_exclusion', formatKey: 'f', detail: '' } as DatasetSnapshot['flags'][number]) }]
+    ]
+    for (const [what, edit] of edits)
+      for (const id of ['xy', 'corr', 'heat']) {
+        const current = small()
+        edit(current)
+        expect(ids(build({ figures: [fig('f1', [id])] }, { current })), `${what} on ${id}`).toContain(`stale-f1-${id}`)
+      }
+    for (const id of ['xy', 'corr', 'heat', 'box']) expect(ids(build({ figures: [fig('f1', [id])] }, { current: small() }))).not.toContain(`stale-f1-${id}`)
+  })
+
+  it('counts each analysis once and lists every test it counts', () => {
+    // A box plot and a histogram of the same analysis.
+    const one = build({ figures: [fig('f1', ['box'])] }, { tests: 4 })
+    const two = build({ figures: [fig('f1', ['box']), fig('f2', ['hist'])] }, { tests: 4 })
+    expect(two.tests).toEqual(one.tests)
+    const rows = testRows(two.figures)
+    expect(rows).toHaveLength(1 + two.tests.reported)
+    expect(rows.slice(1).every((r) => r[0] === 'Figure 1 and Figure 2')).toBe(true)
+    expect(rows.map((r) => r[1])).toEqual(expect.arrayContaining(['Shapiro–Wilk', "Welch's t"]))
+    expect(two.methods.join(' ')).toContain(`4 p-values were computed in the project; the ${two.tests.reported} from the analyses reported here, including checks of assumptions, are listed in the supplementary table of tests.`)
+  })
+
+  it('keeps Table 1 on the participants of a figure in the paper', () => {
+    const table = { viewId: 'plain', visitId: 'v0', groupKey: 'arm', variableKeys: ['crp'], style: 'mean' as const }
+    expect(ids(build({ figures: [fig('f1', ['plain'])], table }))).not.toContain('table-source')
+    expect(ids(build({ figures: [fig('f1', ['box'])], table }))).toContain('table-source')
+    expect(ids(build({ figures: [fig('f1', ['box'])], table: { ...table, viewId: 'deleted' } }))).toContain('table-view')
+    // The figure was changed to Month 6 after the table was set to Baseline: the table follows the figure.
+    const later = build({ figures: [fig('f1', ['later'])], table: { ...table, viewId: 'later' } })
+    expect(later.table!.summary.columns.at(-1)).toEqual({ label: 'All', n: 2 })
+    // A table from another dataset version is named in the check.
+    const mixed = build({ figures: [fig('f1', ['plain'])], table: { ...table, viewId: 'old' } })
+    expect(mixed.checks.find((c) => c.id === 'versions')!.detail).toBe('Version 3: Figure 1. Version 2: Table 1. Remake them from one version.')
+  })
+
+  it('names a possible identifier that only the filter uses', () => {
+    const s = small()
+    s.variables[1].quasiIdentifier = true
+    const t = buildPaper({ draft: { ...emptyPaper(), figures: [fig('f1', ['filtered'])] }, viewOf: (id) => views.find((v) => v.id === id) ?? null, snapshotOf: () => s, currentMetadataVersion: 5, register: { analyses: 0, tests: 0 }, app: 'App 1' })
+    expect(t.figures[0].legend).toContain('Included: Arm')
+    expect(t.quasiIdentifiers).toEqual([{ key: 'arm', label: 'Arm' }])
+    expect(ids(t)).toContain('quasi')
   })
 
   it('repairs an old or damaged draft', () => {

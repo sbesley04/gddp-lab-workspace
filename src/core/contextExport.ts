@@ -87,6 +87,20 @@ export interface ContextExportPreview {
 
 const fmt = (v: VariableInfo, f: keyof VariableInfo['meta']) => v.meta[f].value ?? ''
 
+/**
+ * The selection as written into files that leave the app (manifest.json, .chart.json). A participant list is
+ * replaced by its size: source identifiers must never appear there, whatever the key mode. A hash of the list is
+ * not written either, because a short list of guessable IDs could be recovered from it. The app keeps the full
+ * spec in saved views, so reproduction inside the project is unaffected.
+ */
+export function specForFiles(spec: SelectionSpec) {
+  const { participantIds, ...rest } = spec
+  return {
+    ...rest,
+    participantList: participantIds ? { count: new Set(participantIds).size, note: 'Restricted to a list of participants; the identifiers are not written to this file.' } : null
+  }
+}
+
 function visitName(snapshot: DatasetSnapshot, visitId: string) {
   return snapshot.visits.find((v) => v.id === visitId)?.name ?? visitId
 }
@@ -262,7 +276,7 @@ ${options.analysisQuestion.trim() || '_No question entered._'}
     software: { name: 'BARI-CNS Research Workspace', version: input.appVersion },
     dataset: { versionId: snapshot.datasetVersionId, versionNumber: snapshot.versionNumber, sourceSha256: snapshot.sourceSha256, sheet: snapshot.sheetName, sourceKind: snapshot.sourceKind },
     metadataVersion: snapshot.metadataVersion,
-    selection: { rule: filterText, spec, rows: sel.rows.length, participants: sel.participantIds.length, visits: visitsInSel },
+    selection: { rule: filterText, spec: specForFiles(spec), rows: sel.rows.length, participants: sel.participantIds.length, visits: visitsInSel },
     qcPolicy: { exclude: spec.qc.exclude, description: qcText },
     variables: vars.map((v) => v.key),
     transformations: [] as string[],

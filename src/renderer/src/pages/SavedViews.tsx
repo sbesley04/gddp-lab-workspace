@@ -5,6 +5,8 @@ import type { SavedViewSpec } from '@core/types'
 import { call } from '../api'
 import { useStore, errorText } from '../store'
 import { shortDate, qcPolicyText } from '../lib/format'
+import { useSubmit } from '../lib/useSubmit'
+import { confirmDialog } from '../components/ConfirmDialog'
 
 interface View {
   id: string
@@ -40,20 +42,33 @@ export function SavedViews() {
     void load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [snapshot?.metadataVersion])
-  const open = async (v: View, current = false) => {
-    try {
-      const fresh = await call<View>('views:get', { id: v.id })
-      await useStore.getState().applyView(fresh, current)
-      toast('info', current ? `Opened “${v.name}” with current metadata.` : `Reproduced “${v.name}” as saved.`)
-    } catch (e) {
-      toast('error', errorText(e))
-    }
-  }
-  const remove = async (v: View) => {
-    if (!confirm(`Delete saved view “${v.name}”? This cannot be undone (the deletion is recorded in the audit log).`)) return
-    await call('views:delete', { id: v.id })
-    void load()
-  }
+  const [busy, run] = useSubmit()
+  const open = (v: View, current = false) =>
+    run(async () => {
+      try {
+        const fresh = await call<View>('views:get', { id: v.id })
+        await useStore.getState().applyView(fresh, current)
+        toast('info', current ? `Opened “${v.name}” with current metadata.` : `Reproduced “${v.name}” as saved.`)
+      } catch (e) {
+        toast('error', errorText(e))
+      }
+    })
+  const remove = (v: View) =>
+    run(async () => {
+      const ok = await confirmDialog({
+        title: `Delete saved view “${v.name}”?`,
+        body: 'This cannot be undone. The deletion is recorded in the audit log.',
+        confirmLabel: 'Delete view',
+        danger: true
+      })
+      if (!ok) return
+      try {
+        await call('views:delete', { id: v.id })
+      } catch (e) {
+        toast('error', errorText(e))
+      }
+      await load()
+    })
   return (
     <>
       <header className="topbar drag">
@@ -82,7 +97,7 @@ export function SavedViews() {
               <div className="card-head">
                 <h3 style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{v.name}</h3>
                 <span className="spacer" />
-                <button className="btn ghost sm icon" aria-label={`Delete ${v.name}`} onClick={() => remove(v)}><Trash2 size={14} /></button>
+                <button className="btn ghost sm icon" aria-label={`Delete ${v.name}`} onClick={() => remove(v)} disabled={busy}><Trash2 size={14} /></button>
               </div>
               {v.description && <p className="small" style={{ marginTop: 0 }}>{v.description}</p>}
               <div className="kv small">
@@ -94,8 +109,8 @@ export function SavedViews() {
                 <div className="k">Saved</div><div>{shortDate(v.createdAt)} · {v.author ?? 'no label'} · app {v.appVersion}</div>
               </div>
               <div className="row" style={{ marginTop: 12 }}>
-                <button className="btn primary sm" onClick={() => open(v)} data-testid="open-view"><Play size={13} /> Open as saved</button>
-                {v.metadataChangedSince > 0 && <button className="btn sm" onClick={() => open(v, true)}>Open with current metadata</button>}
+                <button className="btn primary sm" onClick={() => open(v)} disabled={busy} data-testid="open-view"><Play size={13} /> Open as saved</button>
+                {v.metadataChangedSince > 0 && <button className="btn sm" onClick={() => open(v, true)} disabled={busy}>Open with current metadata</button>}
               </div>
             </div>
           ))}

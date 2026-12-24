@@ -8,13 +8,25 @@ import type { Interval } from './analysis'
  */
 export function decimalsFor(spread: number | null | undefined): number {
   if (spread === null || spread === undefined || !Number.isFinite(spread) || spread <= 0) return 2
-  return Math.max(0, Math.min(6, 1 - Math.floor(Math.log10(spread))))
+  return Math.max(0, Math.min(100, 1 - Math.floor(Math.log10(spread))))
 }
 
-/** Fixed decimals with a true minus sign, no "−0.0", and powers of ten for very large values. */
+const SUPERSCRIPT: Record<string, string> = { '-': '⁻', 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹' }
+
+/** "2.1 × 10⁻⁷". */
+function powerOfTen(x: number, digits: number): string {
+  const [mantissa, exponent] = x.toExponential(Math.max(0, Math.min(15, digits))).split('e')
+  return `${mantissa} × 10${[...exponent.replace('+', '')].map((c) => SUPERSCRIPT[c]).join('')}`
+}
+
+/**
+ * Fixed decimals with a true minus sign and no "−0.0". Powers of ten when that needs more than 6 decimals or 15 digits,
+ * with the same precision, so rounding never hides a difference that `decimals` was chosen to show.
+ */
 export function num(x: number | null | undefined, decimals = 2): string {
   if (x === null || x === undefined || !Number.isFinite(x)) return '—'
-  const s = Math.abs(x) >= 1e6 ? x.toExponential(2) : x.toFixed(decimals)
+  const size = x === 0 ? 0 : Math.floor(Math.log10(Math.abs(x)))
+  const s = x !== 0 && (decimals > 6 || size >= 15) ? powerOfTen(x, decimals + size) : x.toFixed(Math.min(decimals, 6))
   return (/^-0(\.0*)?$/.test(s) ? s.slice(1) : s).replace(/-/g, '−')
 }
 

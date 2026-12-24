@@ -102,8 +102,12 @@ export async function createBackup(project: Project, destPath: string, author: s
     const tmp = `${destPath}.partial`
     writeFileSync(tmp, passphrase ? encryptBackup(zip, passphrase) : zip)
     renameSync(tmp, destPath)
-    project.db.run('INSERT INTO export_record(id, kind, dataset_version_id, metadata_version, file_name, manifest_json, created_at) VALUES (?,?,?,?,?,?,?)', crypto.randomUUID(), 'backup', null, project.metadataVersion(), basename(destPath), JSON.stringify({ ...manifest, encrypted: !!passphrase }), manifest.createdAt)
-    project.audit('project.backup', { file: basename(destPath), files: manifest.files.length, encrypted: !!passphrase }, author)
+    // One transaction, as for context exports: the record and its audit entry are written together or not at all.
+    // export_record is not a chained table; Project.audit chains its own row.
+    project.db.transaction(() => {
+      project.db.run('INSERT INTO export_record(id, kind, dataset_version_id, metadata_version, file_name, manifest_json, created_at) VALUES (?,?,?,?,?,?,?)', crypto.randomUUID(), 'backup', null, project.metadataVersion(), basename(destPath), JSON.stringify({ ...manifest, encrypted: !!passphrase }), manifest.createdAt)
+      project.audit('project.backup', { file: basename(destPath), files: manifest.files.length, encrypted: !!passphrase }, author)
+    })
     return manifest
   } finally {
     removeTree(work)
@@ -125,19 +129,47 @@ export function readBackupBytes(zipPath: string, passphrase?: string | null): Ui
   return decryptBackup(raw, passphrase)
 }
 
-export function restoreBackup(zipPath: string, parentDir: string, folderName?: string, passphrase?: string | null): RestoreResult {
-  const bytes = readBackupBytes(zipPath, passphrase)
-  let entries: Record<string, Uint8Array>
+/**
+ * Most a backup may expand to. As in the XLSX reader, the bound is checked against the sizes the ZIP declares before
+ * anything is inflated; fflate inflates each entry into a buffer of its declared size, so an entry cannot grow past
+ * it (a lie about the size then fails the checksum).
+ */
+export const MAX_BACKUP_EXPANDED_BYTES = 2 * 1024 * 1024 * 1024
+class BackupReadError extends Error {}
+const BACKUP_ENTRY = /^(manifest\.json|project\.json|workspace\.sqlite|sources\/[^/]+)$/
+
+/** Unzips a backup, refusing one that would expand beyond MAX_BACKUP_EXPANDED_BYTES. Unknown entries are skipped. */
+export function unzipBackup(bytes: Uint8Array, maxExpanded = MAX_BACKUP_EXPANDED_BYTES): Record<string, Uint8Array> {
+  let total = 0
   try {
-    entries = unzipSync(bytes)
-  } catch {
+    return unzipSync(bytes, {
+      filter: (f) => {
+        total += f.originalSize
+        if (total > maxExpanded) throw new BackupReadError(`This backup expands beyond the supported ${Math.round(maxExpanded / 1024 / 1024)} MB, so it was not restored.`)
+        return BACKUP_ENTRY.test(f.name)
+      }
+    })
+  } catch (e) {
+    if (e instanceof BackupReadError) throw new Error(e.message)
     throw new Error('This file is not a readable backup package.')
   }
+}
+
+export function restoreBackup(zipPath: string, parentDir: string, folderName?: string, passphrase?: string | null): RestoreResult {
+  const bytes = readBackupBytes(zipPath, passphrase)
+  const entries = unzipBackup(bytes)
   const mf = entries['manifest.json']
   if (!mf) throw new Error('Backup manifest is missing.')
-  const manifest = JSON.parse(strFromU8(mf)) as BackupManifest
+  let manifest: BackupManifest
+  try {
+    manifest = JSON.parse(strFromU8(mf)) as BackupManifest
+  } catch {
+    throw new Error('Backup manifest is not readable.')
+  }
   if (manifest.schema !== BACKUP_SCHEMA) throw new Error('Unsupported backup format.')
   if (manifest.databaseSchemaVersion > MIGRATIONS.length) throw new Error('This backup was made by a newer version of the app.')
+  if (!Array.isArray(manifest.files) || !manifest.files.some((f) => f.path === 'workspace.sqlite'))
+    throw new Error('Backup manifest does not list workspace.sqlite, so it cannot be verified or restored.')
   for (const f of manifest.files) {
     const u8 = entries[f.path]
     if (!u8) throw new Error(`Backup is incomplete: ${f.path} is missing.`)

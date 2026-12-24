@@ -205,7 +205,7 @@ export function buildProvenance(input: ProvenanceInput): Provenance {
     const fmtB = (lo: number | null | undefined, hi: number | null | undefined) => `[${lo ?? 'auto'}, ${hi ?? 'auto'}]`
     const set = (b: number | null | undefined) => b !== null && b !== undefined
     if (chart.type === 'scatter') {
-      if (chart.xScale === 'log' || chart.yScale === 'log') lines.push(`# log axis: x ${chart.xScale}, y ${chart.yScale} (display only; values unchanged)`)
+      if (chart.xScale === 'log' || chart.yScale === 'log') lines.push(`# log axis: x ${chart.xScale}, y ${chart.yScale}; correlation and regression use log10 of the positive values on the log axes (stored values unchanged)`)
       if ([chart.xMin, chart.xMax, chart.yMin, chart.yMax].some(set)) lines.push(`# forced axis bounds: x ${fmtB(chart.xMin, chart.xMax)}, y ${fmtB(chart.yMin, chart.yMax)}`)
     } else if (chart.type === 'distribution') {
       if (chart.yScale === 'log') lines.push('# log y axis (display only; values unchanged)')

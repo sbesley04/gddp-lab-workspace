@@ -9,7 +9,7 @@ import { pcaPlot } from '@core/pca'
 import { composeFigure, layoutFigure, mmToPx, pngScale, PRINT_DPI, PRINT_FONT_PX, type FigureWidth } from '@core/figureSize'
 import { printStyle, type PaperLook } from '@core/paper'
 import { call } from '../api'
-import { label, qcPolicyText } from '../lib/format'
+import { label, qcPolicyText, rowsText } from '../lib/format'
 import { renderOptionSvg, svgToPng } from './EChart'
 import { correlationOption, distributionOption, heatmapOption, histogramOption, pcaOption, scatterOption, type Built, type FullChart } from './chartOptions'
 
@@ -37,7 +37,7 @@ export function drawView(snap: DatasetSnapshot, selection: SelectionSpec, chart:
   const f = describeFilter(sel.ctx, selection.filter)
   const ctx = {
     dark: opts.dark, highlight: new Set<number>(), hideParticipantIds: opts.hideParticipantIds, colorTitle: cv ? label(cv) : null,
-    subtitle: `n = ${sel.participantIds.length} · ${f === 'All rows' ? 'no cohort filter' : f} · QC: ${qcPolicyText(selection.qc.exclude)}`
+    subtitle: `n = ${rowsText(sel.rows.length, sel.participantIds.length)} · ${f === 'All rows' ? 'no cohort filter' : f} · QC: ${qcPolicyText(selection.qc.exclude)}`
   }
   if (chart.type === 'distribution' && m) {
     const g = get(chart.groupKey)

@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { AlertTriangle, CheckCircle2, ChevronRight, FileSpreadsheet, Info, Loader2, OctagonX, Upload, X } from 'lucide-react'
 import { call } from '../api'
-import { useStore, errorText, type ProjectState } from '../store'
+import { useStore, errorText, canLeave, navigate, type ProjectState } from '../store'
 import type { ValidationIssue, Segment } from '@importer/model'
 import type { Legend } from '@importer/legend'
 
@@ -59,7 +59,11 @@ export function ImportWizard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
+  const inFlight = useRef(false)
   const guard = async (fn: () => Promise<void>) => {
+    // A second click before the buttons re-render disabled must not run the step (or commit) twice.
+    if (inFlight.current) return
+    inFlight.current = true
     setBusy(true)
     setError(null)
     try {
@@ -67,6 +71,7 @@ export function ImportWizard() {
     } catch (e) {
       setError(errorText(e))
     } finally {
+      inFlight.current = false
       setBusy(false)
     }
   }
@@ -101,6 +106,8 @@ export function ImportWizard() {
 
   const commit = () =>
     guard(async () => {
+      // Committing switches to the new version and page: unsaved work elsewhere (metadata edits) is asked about first.
+      if (!(await canLeave())) return
       const latest = project?.versions[0]?.id ?? null
       const r = await call<{ datasetVersionId: string; versionNumber: number; project: ProjectState }>('import:commit', {
         token: file!.token,
@@ -113,7 +120,8 @@ export function ImportWizard() {
       toast('success', `Imported as dataset v${r.versionNumber}. The original file is stored read-only with its checksum.`)
       setFile(null)
       setOpen(false)
-      useStore.getState().setPage('overview')
+      // Consent was given before committing; switch without asking again.
+      useStore.setState({ page: 'overview' })
     })
 
   const errors = report?.issues.filter((i) => i.severity === 'error') ?? []
@@ -180,8 +188,12 @@ export function ImportWizard() {
                     <button
                       className="btn sm"
                       onClick={async () => {
-                        await useStore.getState().loadVersion(file.duplicateOf!.datasetVersionId, null)
-                        setOpen(false)
+                        // Opening another version is navigation: unsaved work elsewhere is asked about first.
+                        const ok = await navigate(async () => {
+                          useStore.setState({ viewContext: null })
+                          await useStore.getState().loadVersion(file.duplicateOf!.datasetVersionId, null)
+                        })
+                        if (ok) setOpen(false)
                       }}
                     >
                       Open v{file.duplicateOf.versionNumber}

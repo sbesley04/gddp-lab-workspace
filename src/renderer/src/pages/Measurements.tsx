@@ -4,7 +4,9 @@ import { Search, History, Save, ShieldAlert, BarChart3, Lock, BookOpen, X } from
 import type { DictionaryPlan } from '@core/redcapDictionary'
 import type { MetaFieldName, MetaStatus, VariableInfo } from '@core/types'
 import { call } from '../api'
-import { useStore, errorText } from '../store'
+import { useStore, errorText, registerLeaveGuard, navigate } from '../store'
+import { useSubmit } from '../lib/useSubmit'
+import { confirmDialog } from '../components/ConfirmDialog'
 import { label, areaOf, STATUS_TEXT, INTERP_TEXT, shortDate } from '../lib/format'
 import { searchVariables } from '../components/Pickers'
 
@@ -48,14 +50,48 @@ export function Measurements() {
   const setDirty = useCallback((n: number) => {
     dirtyRef.current = n
   }, [])
-  const choose = (key: string) => {
+  // The editor is keyed by dataset version and pinned metadata as well as the measure: a draft is kept across
+  // metadata revisions of the same version at current metadata, never carried into another version or a read-only
+  // view. Bumped when the user discards edits, so the editor remounts with the stored values (a version switch keeps the
+  // same measure key, and the form would otherwise carry the draft over).
+  const [discardSeq, setDiscardSeq] = useState(0)
+  const currentLabel = current ? label(current) : ''
+  const labelRef = useRef(currentLabel)
+  labelRef.current = currentLabel
+  /** True when there is nothing unsaved, or the user chose to discard it. */
+  const confirmDiscard = useCallback(async () => {
+    const n = dirtyRef.current
+    if (n === 0) return true
+    const ok = await confirmDialog({
+      title: 'Discard unsaved changes?',
+      body: `${n} unsaved metadata change${n === 1 ? '' : 's'} to “${labelRef.current}” will be lost. Save them first if you want to keep them.`,
+      confirmLabel: 'Discard changes',
+      cancelLabel: 'Keep editing',
+      danger: true
+    })
+    if (ok) {
+      dirtyRef.current = 0
+      setDiscardSeq((x) => x + 1)
+    }
+    return ok
+  }, [])
+  // Other pages, version switching and closing the project ask the same question.
+  useEffect(() => registerLeaveGuard(confirmDiscard), [confirmDiscard])
+  const choose = async (key: string) => {
     if (key === current?.key) return
-    if (dirtyRef.current > 0 && !confirm(`Discard ${dirtyRef.current} unsaved change(s) to “${current ? label(current) : ''}”?`)) return
-    dirtyRef.current = 0
+    if (!(await confirmDiscard())) return
     setSelected(key)
   }
+  const listRef = useRef<HTMLDivElement>(null)
+  // Keep the chosen measure visible when moving through the list with the arrow keys.
+  useEffect(() => {
+    if (!current) return
+    const el = listRef.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(current.key)}"]`)
+    el?.scrollIntoView({ block: 'nearest' })
+  }, [current?.key])
   const hidden = snapshot.variables.filter((v) => v.role !== 'measure')
-  const editable = useStore((s) => s.asOf) === null
+  const asOfKey = useStore((s) => s.asOf)
+  const editable = asOfKey === null
   const [dictionary, setDictionary] = useState<LoadedDictionary | null>(null)
   const pickDictionary = async () => {
     try {
@@ -105,6 +141,7 @@ export function Measurements() {
             <div
               className="list"
               style={{ maxHeight: 'calc(100vh - 290px)', overflow: 'auto' }}
+              ref={listRef}
               role="listbox"
               aria-label="Measures"
               tabIndex={0}
@@ -113,11 +150,11 @@ export function Measurements() {
                 e.preventDefault()
                 const i = list.findIndex((v) => v.key === current?.key)
                 const next = list[Math.max(0, Math.min(list.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))]
-                if (next) choose(next.key)
+                if (next) void choose(next.key)
               }}
             >
               {list.map((v) => (
-                <button key={v.key} role="option" className="list-item" aria-selected={current?.key === v.key} onClick={() => choose(v.key)} tabIndex={-1}>
+                <button key={v.key} data-key={v.key} role="option" className="list-item" aria-selected={current?.key === v.key} onClick={() => void choose(v.key)} tabIndex={-1}>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div className="t">{label(v)}</div>
                     <div className="s">{v.letter} · {areaOf(v)}{v.meta.unit.value ? ` · ${v.meta.unit.value}` : ''}</div>
@@ -131,7 +168,7 @@ export function Measurements() {
             </div>
             <div className="small muted" style={{ marginTop: 8 }}>{list.length} shown</div>
           </div>
-          {current ? <VariableEditor key={current.key + snapshot.metadataVersion} v={current} onDirty={setDirty} /> : <div className="paper empty">Select a measure.</div>}
+          {current ? <VariableEditor key={`${snapshot.datasetVersionId}:${asOfKey}:${current.key}:${discardSeq}`} v={current} onDirty={setDirty} /> : <div className="paper empty">Select a measure.</div>}
         </div>
       </div>
     </>
@@ -150,26 +187,24 @@ const FIELD_NAMES: Record<string, string> = { displayLabel: 'Display label', def
 /** Shows exactly what a REDCap data dictionary would set before anything is written. */
 function DictionaryDialog({ loaded, datasetVersionId, onClose }: { loaded: LoadedDictionary; datasetVersionId: string; onClose: () => void }) {
   const toast = useStore((s) => s.toast)
-  const [busy, setBusy] = useState(false)
+  const [busy, run] = useSubmit()
   const { plan } = loaded
   const nothing = plan.changes.length === 0 && plan.quasiIdentifiers.length === 0
   const close = () => {
     void call('dictionary:discard', { token: loaded.token }).catch(() => undefined)
     onClose()
   }
-  const apply = async () => {
-    setBusy(true)
-    try {
-      const r = await call<{ metadataValues: number; quasiIdentifiers: number; measures: number }>('dictionary:apply', { token: loaded.token, datasetVersionId })
-      await useStore.getState().reloadSnapshot()
-      toast('success', `Data dictionary applied: ${r.metadataValues} value(s) on ${r.measures} measure(s), ${r.quasiIdentifiers} identifier flag(s). All are tentative until a curator confirms them.`)
-      onClose()
-    } catch (e) {
-      toast('error', errorText(e))
-    } finally {
-      setBusy(false)
-    }
-  }
+  const apply = () =>
+    run(async () => {
+      try {
+        const r = await call<{ metadataValues: number; quasiIdentifiers: number; measures: number }>('dictionary:apply', { token: loaded.token, datasetVersionId })
+        await useStore.getState().reloadSnapshot()
+        toast('success', `Data dictionary applied: ${r.metadataValues} value(s) on ${r.measures} measure(s), ${r.quasiIdentifiers} identifier flag(s). All are tentative until a curator confirms them.`)
+        onClose()
+      } catch (e) {
+        toast('error', errorText(e))
+      }
+    })
   return (
     <Dialog.Root open onOpenChange={(o) => { if (!o) close() }}>
       <Dialog.Portal>
@@ -242,22 +277,26 @@ function VariableEditor({ v, onDirty }: { v: VariableInfo; onDirty: (n: number) 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [v.key, snapshot.metadataVersion])
   const comments = snapshot.annotations.filter((a) => a.variable === v.index && a.row === null)
-  const toggleQi = async () => {
-    try {
-      await call('curation:setQuasi', { datasetVersionId: snapshot.datasetVersionId, varKey: v.key, value: !v.quasiIdentifier, reason: null })
-      await useStore.getState().reloadSnapshot()
-    } catch (e) {
-      toast('error', errorText(e))
-    }
-  }
-  const toggleCov = async () => {
-    try {
-      await call('curation:setCovariate', { datasetVersionId: snapshot.datasetVersionId, varKey: v.key, value: !v.covariate, reason: null })
-      await useStore.getState().reloadSnapshot()
-    } catch (e) {
-      toast('error', errorText(e))
-    }
-  }
+  // One flag change at a time: a quick second click would otherwise send the same value twice.
+  const [toggling, runToggle] = useSubmit()
+  const toggleQi = () =>
+    runToggle(async () => {
+      try {
+        await call('curation:setQuasi', { datasetVersionId: snapshot.datasetVersionId, varKey: v.key, value: !v.quasiIdentifier, reason: null })
+        await useStore.getState().reloadSnapshot()
+      } catch (e) {
+        toast('error', errorText(e))
+      }
+    })
+  const toggleCov = () =>
+    runToggle(async () => {
+      try {
+        await call('curation:setCovariate', { datasetVersionId: snapshot.datasetVersionId, varKey: v.key, value: !v.covariate, reason: null })
+        await useStore.getState().reloadSnapshot()
+      } catch (e) {
+        toast('error', errorText(e))
+      }
+    })
   return (
     <div className="stack">
       <div className="paper card">
@@ -267,7 +306,7 @@ function VariableEditor({ v, onDirty }: { v: VariableInfo; onDirty: (n: number) 
             <div className="small muted">Original header: <span style={{ color: 'var(--text)' }}>{v.header}</span> · column {v.letter} · {v.kind}</div>
           </div>
           <span className="spacer" />
-          <button className="btn sm" onClick={() => { const st = useStore.getState(); st.setChart({ measureKey: v.key, type: 'distribution' }); st.setPage('explore') }} disabled={v.kind === 'categorical' || v.kind === 'empty'}>
+          <button className="btn sm" onClick={() => void navigate(() => { useStore.getState().setChart({ measureKey: v.key, type: 'distribution' }); useStore.setState({ page: 'explore' }) })} disabled={v.kind === 'categorical' || v.kind === 'empty'}>
             <BarChart3 size={14} /> Explore
           </button>
         </div>
@@ -304,11 +343,11 @@ function VariableEditor({ v, onDirty }: { v: VariableInfo; onDirty: (n: number) 
         <MetadataForm v={v} disabled={!editable} onSaved={load} onDirty={onDirty} />
         <hr className="div" />
         <label className="check">
-          <input type="checkbox" checked={v.quasiIdentifier} onChange={toggleQi} disabled={!editable} />
+          <input type="checkbox" checked={v.quasiIdentifier} onChange={toggleQi} disabled={!editable || toggling} />
           <span><ShieldAlert size={14} style={{ verticalAlign: -2 }} /> Quasi-identifier — requires explicit confirmation before it can be exported (e.g. age, sex, race, dates, BMI).</span>
         </label>
         <label className="check">
-          <input type="checkbox" checked={v.covariate} onChange={toggleCov} disabled={!editable} data-testid="covariate-toggle" />
+          <input type="checkbox" checked={v.covariate} onChange={toggleCov} disabled={!editable || toggling} data-testid="covariate-toggle" />
           <span>Covariate — offered first when colouring charts (e.g. sex, site, treatment group). Does not change any data or export rule.</span>
         </label>
       </div>
@@ -361,7 +400,23 @@ function MetadataForm({ v, disabled, onSaved, onDirty }: { v: VariableInfo; disa
   const initial = useMemo(() => Object.fromEntries(FIELDS.map(({ f }) => [f, { value: v.meta[f].value ?? '', status: v.meta[f].status }])) as Draft, [v])
   const [draft, setDraft] = useState<Draft>(initial)
   const [reason, setReason] = useState('')
-  const [saving, setSaving] = useState(false)
+  const [saving, runSave] = useSubmit()
+  // Any curation edit (a checkbox below, another field, a save) brings new saved values. Follow them for fields the
+  // user has not edited, and keep every pending edit, so a draft is never lost to an unrelated change.
+  const prevInitial = useRef(initial)
+  useEffect(() => {
+    const prev = prevInitial.current
+    prevInitial.current = initial
+    if (prev === initial) return
+    setDraft((d) => {
+      const next = { ...d }
+      for (const { f } of FIELDS) {
+        const pending = d[f].value !== prev[f].value || d[f].status !== prev[f].status
+        if (!pending) next[f] = initial[f]
+      }
+      return next
+    })
+  }, [initial])
   const changed = FIELDS.filter(({ f }) => {
     const a = draft[f]
     const b = initial[f]
@@ -376,23 +431,31 @@ function MetadataForm({ v, disabled, onSaved, onDirty }: { v: VariableInfo; disa
       else if (next.status === 'unknown') next.status = 'tentative'
       return { ...d, [f]: next }
     })
-  const save = async () => {
-    setSaving(true)
+  const save = () => runSave(async () => {
+    let saved = 0
     try {
-      for (const { f } of changed)
+      for (const { f } of changed) {
         await call('curation:editMeta', { datasetVersionId: snapshot.datasetVersionId, varKey: v.key, field: f, value: draft[f].value.trim() || null, status: draft[f].status, reason: reason.trim() || null })
+        saved++
+      }
       toast('success', `Saved ${changed.length} field(s) as new revisions.`)
-      onDirty(0)
-      await useStore.getState().reloadSnapshot()
-      onSaved()
+      setReason('')
+    } catch (e) {
+      toast('error', saved ? `Saved ${saved} of ${changed.length} field(s); the rest were not saved. ${errorText(e)}` : errorText(e))
+    }
+    // Reload after a partial failure too: fields already saved then match the stored values and drop out of the
+    // draft, so trying again cannot write them twice.
+    try {
+      if (saved) {
+        await useStore.getState().reloadSnapshot()
+        onSaved()
+      }
     } catch (e) {
       toast('error', errorText(e))
-    } finally {
-      setSaving(false)
     }
-  }
+  })
   return (
-    <div className="stack" style={{ gap: 0 }}>
+    <div className="stack meta-form" style={{ gap: 0 }}>
       {FIELDS.map(({ f, l, hint }) => {
         const d = draft[f]
         const dirty = changed.some((c) => c.f === f)

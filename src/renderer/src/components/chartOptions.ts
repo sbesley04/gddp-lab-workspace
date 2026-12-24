@@ -3,13 +3,13 @@
 import type { EChartsCoreOption } from 'echarts/core'
 import type { ChartConfig, ChartStyle, VariableInfo } from '@core/types'
 import type { DistributionData, ScatterData } from '@core/chartData'
-import { histogramBins } from '@core/chartData'
+import { histogramBins, isSpecialGroup } from '@core/chartData'
 import type { CorrelationMatrix, HeatmapData } from '@core/matrix'
 import type { PcaPlot, PcaResult } from '@core/pca'
 import { biplotScale, biplotVectors } from '@core/pca'
 import { FONT_STACKS } from '@core/chartStyle'
-import { describe, linearFit } from '@core/analysis'
-import { fitInputs, overlaysAllowed } from '@core/analysisRun'
+import { linearFit } from '@core/analysis'
+import { fitInputs, meanMarker, overlaysAllowed } from '@core/analysisRun'
 import { formatNumber } from '@core/values'
 import { axisTitle, label } from '../lib/format'
 import { cssVar, jitter } from './EChart'
@@ -18,7 +18,10 @@ export type FullChart = Required<ChartConfig>
 
 export interface BuildCtx {
   dark: boolean
+  /** Selected rows: drawn larger, and every other point is dimmed. */
   highlight: Set<number>
+  /** Row under the pointer in a table: drawn larger, nothing dimmed. */
+  hover?: number | null
   subtitle: string
   /** Label of the colour-by covariate, shown at the start of the legend. */
   colorTitle?: string | null
@@ -87,9 +90,9 @@ const CATEGORY_COLORS = ['#0072B2', '#E69F00', '#009E73', '#D55E00', '#CC79A7', 
 const MISSING_COLOR = '#b0b7c3'
 
 function categoryColors(categories: string[], notices: string[]): Map<string, string> {
-  const named = categories.filter((c) => !c.startsWith('('))
+  const named = categories.filter((c) => !isSpecialGroup(c))
   if (named.length > CATEGORY_COLORS.length) notices.push(`${named.length} categories: colours repeat after ${CATEGORY_COLORS.length}. Pick a covariate with fewer categories for an unambiguous legend.`)
-  return new Map(categories.map((c) => [c, c.startsWith('(') ? MISSING_COLOR : CATEGORY_COLORS[named.indexOf(c) % CATEGORY_COLORS.length]]))
+  return new Map(categories.map((c) => [c, isSpecialGroup(c) ? MISSING_COLOR : CATEGORY_COLORS[named.indexOf(c) % CATEGORY_COLORS.length]]))
 }
 
 // The legend names the covariate first ("Sex:"), so an exported chart says what its colours mean.
@@ -149,7 +152,7 @@ export function distributionOption(data: DistributionData, measure: VariableInfo
         outside++
         return []
       }
-      const hl = ctx.highlight.has(pt.row)
+      const hl = ctx.highlight.has(pt.row) || ctx.hover === pt.row
       return [{
         value: [gi, pt.value],
         row: pt.row,
@@ -194,13 +197,13 @@ export function distributionOption(data: DistributionData, measure: VariableInfo
   const independent = overlaysAllowed(data.groups.flatMap((g) => g.points))
   if (chart.analysis.requested && chart.analysis.meanCi && !independent) notices.push('Mean ± 95% CI is not drawn: some participants contribute more than one visit. Restrict the selection to one visit.')
   if (chart.analysis.requested && chart.analysis.meanCi && independent) {
-    const bars = data.groups.map((g, gi) => {
-      const d = describe(g.points.map((x) => x.value))
-      return d.meanCi ? [gi, d.mean, d.meanCi.lower, d.meanCi.upper] : null
-    })
+    const markers = data.groups.map((g) => meanMarker(g, scale))
+    const bars = markers.map((m, gi) => (m ? [gi, m.mean, m.lower, m.upper] : null))
+    if (data.groups.some((g, gi) => !markers[gi] && meanMarker(g, 'linear'))) notices.push('Mean ± 95% CI is not drawn for a group with a value, or an interval, at zero or below: the log axis cannot show it.')
     series.push({
       type: 'custom',
       z: 4,
+      clip: true,
       data: bars.filter(Boolean),
       renderItem: (_params: any, api: any) => {
         const x = api.value(0)
@@ -246,14 +249,14 @@ export function scatterOption(data: ScatterData, x: VariableInfo, y: VariableInf
   const p = palette(style, ctx.dark)
   const notices: string[] = []
   let outside = 0
-  const hlActive = ctx.highlight.size > 1
+  const hlActive = ctx.highlight.size > 0
   const catColors = categoryColors(data.categories, notices)
   const pts = data.points.flatMap((pt) => {
     if (!inBounds(pt.x, chart.xMin, chart.xMax) || !inBounds(pt.y, chart.yMin, chart.yMax)) {
       outside++
       return []
     }
-    const hl = ctx.highlight.has(pt.row)
+    const hl = ctx.highlight.has(pt.row) || ctx.hover === pt.row
     return [{
       value: [pt.x, pt.y],
       row: pt.row,
@@ -305,8 +308,9 @@ export function scatterOption(data: ScatterData, x: VariableInfo, y: VariableInf
       })
       if (a.confidenceBand) {
         if (!fi.info.transformY) {
-          series.push({ type: 'line', z: 1, silent: true, showSymbol: false, stack: 'ci', data: pts2.map((q) => [q.x, q.lower]), lineStyle: { opacity: 0 }, tooltip: { show: false } })
-          series.push({ type: 'line', z: 1, silent: true, showSymbol: false, stack: 'ci', data: pts2.map((q) => [q.x, q.upper - q.lower]), lineStyle: { opacity: 0 }, areaStyle: { color: hexAlpha(style.fitColor, 0.14) }, tooltip: { show: false } })
+          // 'all': by default ECharts stacks only values of the same sign, which moves the band when its lower bound is negative.
+          series.push({ type: 'line', z: 1, silent: true, showSymbol: false, stack: 'ci', stackStrategy: 'all', data: pts2.map((q) => [q.x, q.lower]), lineStyle: { opacity: 0 }, tooltip: { show: false } })
+          series.push({ type: 'line', z: 1, silent: true, showSymbol: false, stack: 'ci', stackStrategy: 'all', data: pts2.map((q) => [q.x, q.upper - q.lower]), lineStyle: { opacity: 0 }, areaStyle: { color: hexAlpha(style.fitColor, 0.14) }, tooltip: { show: false } })
         } else {
           series.push(line('lower', true, 1))
           series.push(line('upper', true, 1))
@@ -356,7 +360,7 @@ export function pcaOption(plot: PcaPlot, xi: number, yi: number, chart: FullChar
   const catColors = categoryColors(plot.categories, notices)
   const hlActive = ctx.highlight.size > 0
   const data = plot.points.map((pt) => {
-    const hl = ctx.highlight.has(pt.row)
+    const hl = ctx.highlight.has(pt.row) || ctx.hover === pt.row
     return {
       value: [pt.scores[xi], pt.scores[yi]],
       row: pt.row,

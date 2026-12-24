@@ -131,5 +131,12 @@ describe('buildBoardPackage', () => {
     const s = boardSnapshot()
     s.variables.find((v) => v.key === 'c0')!.quasiIdentifier = true
     expect(buildBoardPackage(boardInput(s, false)).quasiIdentifiers).toEqual([{ key: 'c0', label: 'c0' }])
+    // One that only a cohort filter tests is written out with the filter, so it is listed too.
+    const input = boardInput(boardSnapshot(), false)
+    const card = input.cards.find((c) => c.kind === 'view' && c.view?.spec.chart.type === 'distribution' && c.view.spec.chart.measureKey !== 'n5')!
+    if (card.kind !== 'view') throw new Error('not a view')
+    card.snapshot!.variables.find((v) => v.key === 'n5')!.quasiIdentifier = true
+    card.view!.spec.selection.filter = { type: 'group', id: 'r', op: 'and', children: [{ type: 'cond', id: 'c', variableKey: 'n5', test: { kind: 'present' }, onMissing: 'exclude' }] }
+    expect(buildBoardPackage({ ...input, cards: [card] }).quasiIdentifiers).toEqual([{ key: 'n5', label: 'n5' }])
   })
 })

@@ -3,7 +3,7 @@ import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { renameSync, writeFileSync } from 'node:fs'
 import { basename, extname } from 'node:path'
 import { strToU8, zipSync } from 'fflate'
-import { buildContextFiles, type ContextExportOptions, type ContextExportPreview } from '@core/contextExport'
+import { buildContextFiles, specForFiles, type ContextExportOptions, type ContextExportPreview } from '@core/contextExport'
 import type { ChartConfig, SelectionSpec } from '@core/types'
 import { computeSelection } from '@core/selection'
 import { buildProvenance, shortFingerprint } from '@core/provenance'
@@ -117,7 +117,7 @@ export function chartRecord(project: Project, context: NonNullable<ChartFileInpu
     app: APP_VERSION,
     fingerprint: provenance.fingerprint,
     dataset: { versionId: snapshot.datasetVersionId, versionNumber: snapshot.versionNumber, sourceSha256: snapshot.sourceSha256, metadataVersion: snapshot.metadataVersion },
-    selection: context.spec,
+    selection: specForFiles(context.spec),
     result: { rows: sel.rows.length, participants: sel.participantIds.length },
     chart: normalizeChart(context.chart),
     steps: provenance.steps.map((s) => ({ n: s.n, fingerprint: s.fingerprint, title: s.title }))

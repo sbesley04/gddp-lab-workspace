@@ -5,7 +5,9 @@
 import type { ChartStyle, DatasetSnapshot, QcCategory, SavedViewSpec, SelectionSpec, VariableInfo } from './types'
 import { QC_CATEGORY_LABELS } from './types'
 import { STYLE_PRESETS } from './chartStyle'
-import { oneLine, panelContent, type PanelContent } from './figureText'
+import { oneLine, panelContent, shownState, variableState, type PanelContent } from './figureText'
+import { analysisFingerprint, type TestEntry } from './analysisRun'
+import { filterVariables } from './selection'
 import { FIGURE_WIDTHS, panelLetter, PRINT_FONT_PX, type FigureWidth } from './figureSize'
 import { summaryTable, type SummaryStyle, type SummaryTable } from './summaryTable'
 import { label } from './labels'
@@ -71,8 +73,10 @@ export interface PaperPanel {
   viewId: string
   viewName: string | null
   content: PanelContent | null
-  /** True when labels, units or exclusions edited since the view was saved would change this panel. */
+  /** True when labels, units, definitions or exclusions edited since the view was saved would change this panel. */
   stale: boolean
+  /** Fingerprint of the analysis whose tests it reports, or null. Two charts of one analysis share it. */
+  analysis: string | null
 }
 
 export interface PaperFigureText {
@@ -126,7 +130,29 @@ const sentence = (s: string) => (/[.!?]$/.test(s) ? s : `${s}.`)
 /** The selection the participant table describes: the view's own, limited to one visit when the draft says so. */
 export function tableSelection(t: PaperTable, view: PaperView): SelectionSpec {
   const s = view.spec.selection
-  return t.visitId ? { ...s, visitIds: [t.visitId] } : s
+  // A figure can be changed to other visits after the table was made: a visit it no longer has does not apply.
+  return t.visitId && (s.visitIds === 'all' || s.visitIds.includes(t.visitId)) ? { ...s, visitIds: [t.visitId] } : s
+}
+
+/** Every analysis in the paper once, with the figures that show it. Two charts of the same analysis share its tests. */
+export function paperTests(figures: PaperFigureText[]): { refs: string[]; tests: TestEntry[] }[] {
+  const out = new Map<string, { refs: string[]; tests: TestEntry[] }>()
+  for (const f of figures)
+    for (const p of f.panels) {
+      if (!p.analysis || !p.content) continue
+      const seen = out.get(p.analysis)
+      if (seen) seen.refs.push(figureRef(f, p))
+      else out.set(p.analysis, { refs: [figureRef(f, p)], tests: p.content.tests })
+    }
+  return [...out.values()]
+}
+
+/** The supplementary table of tests: every p-value the methods count, with full precision. */
+export function testRows(figures: PaperFigureText[]): (string | number | null)[][] {
+  return [
+    ['Shown in', 'Test', 'Compared', 'Purpose', 'n', 'Statistic', 'Value', 'df', 'p', 'Holm-adjusted p'],
+    ...paperTests(figures).flatMap((a) => a.tests.map((t) => [listText([...new Set(a.refs)]), t.test, oneLine(t.on), t.role, t.n, t.statistic, t.value, t.df, t.p, t.pHolm ?? null]))
+  ]
 }
 
 function autoTitle(panels: PaperPanel[]): string {
@@ -153,16 +179,18 @@ export function buildPaper(input: PaperInput): PaperText {
   const { draft } = input
   const checks: PaperCheck[] = []
   const contentOf = (view: PaperView, asOf: number) => panelContent(input.snapshotOf(view.spec.selection.datasetVersionId, asOf), view.spec.selection, view.spec.chart)
-  const words = (c: PanelContent) => JSON.stringify([c.title, c.legend, c.results])
+  const stateOf = (view: PaperView, asOf: number, c: PanelContent) => shownState(input.snapshotOf(view.spec.selection.datasetVersionId, asOf), view.spec.selection, c)
 
   const figures: PaperFigureText[] = draft.figures.map((f, i) => {
     const panels: PaperPanel[] = f.panels.map((viewId, j) => {
       const view = input.viewOf(viewId)
       const letter = f.panels.length > 1 ? panelLetter(j) : null
-      if (!view) return { letter, viewId, viewName: null, content: null, stale: false }
+      if (!view) return { letter, viewId, viewName: null, content: null, stale: false, analysis: null }
       const content = contentOf(view, view.metadataVersion)
-      const stale = view.metadataVersion < input.currentMetadataVersion && words(content) !== words(contentOf(view, input.currentMetadataVersion))
-      return { letter, viewId, viewName: view.name, content, stale }
+      const now = input.currentMetadataVersion
+      const stale = view.metadataVersion < now && stateOf(view, view.metadataVersion, content) !== stateOf(view, now, contentOf(view, now))
+      const analysis = content.tests.length ? analysisFingerprint(input.snapshotOf(view.spec.selection.datasetVersionId, view.metadataVersion), view.spec.selection, view.spec.chart) : null
+      return { letter, viewId, viewName: view.name, content, stale, analysis }
     })
     const drawn = panels.filter((p) => p.content && !p.content.problem)
     const legend = drawn.map((p) => (p.letter ? `(${p.letter}) ${p.content!.title}. ${p.content!.legend.join(' ')}` : p.content!.legend.join(' '))).join(' ')
@@ -179,10 +207,11 @@ export function buildPaper(input: PaperInput): PaperText {
     if (view) {
       const at = (asOf: number) => summaryTable(input.snapshotOf(view.spec.selection.datasetVersionId, asOf), { selection: tableSelection(t, view), groupKey: t.groupKey, variableKeys: t.variableKeys, style: t.style })
       const summary = at(view.metadataVersion)
-      const text = (x: SummaryTable) => JSON.stringify([x.title, x.columns, x.rows, x.notes, x.problem])
+      const text = (x: SummaryTable) => JSON.stringify([x.title, x.columns, x.rows, x.notes, x.problem, x.variables.map(variableState)])
       tableStale = view.metadataVersion < input.currentMetadataVersion && text(summary) !== text(at(input.currentMetadataVersion))
       table = { number: 1, summary }
-    } else checks.push({ id: 'table-view', level: 'fix', title: 'Table 1 has lost its selection', detail: 'The saved view it describes was deleted. Choose another figure for the table.', action: null })
+      if (!draft.figures.some((f) => f.panels.includes(t.viewId))) checks.push({ id: 'table-source', level: 'fix', title: 'Table 1 describes a chart that is not in the paper', detail: `Its participants come from “${view.name}”. Choose a figure for them to come from, or remove the table.`, action: null })
+    } else checks.push({ id: 'table-view', level: 'fix', title: 'Table 1 has lost its participants', detail: 'The saved view they came from was deleted. Choose a figure for them to come from, or remove the table.', action: null })
   }
 
   // ---- what every panel uses
@@ -191,7 +220,14 @@ export function buildPaper(input: PaperInput): PaperText {
   for (const v of table?.summary.variables ?? []) if (!vars.has(v.key)) vars.set(v.key, v)
   const all = [...vars.values()]
   const quantities = new Set([...ok.flatMap((s) => s.p.content.quantities), ...(table?.summary.quantities ?? [])])
-  const quasi = all.filter((v) => v.quasiIdentifier).map((v) => ({ key: v.key, label: label(v) }))
+  // A filter is written out in the legend, so a possible identifier it tests is shown too.
+  const tableView = draft.table && table ? input.viewOf(draft.table.viewId) : null
+  const identifying = new Map(all.filter((v) => v.quasiIdentifier).map((v) => [v.key, label(v)]))
+  for (const view of [...ok.map((s) => s.view), ...(tableView ? [tableView] : [])]) {
+    const tested = new Set(filterVariables(view.spec.selection.filter))
+    if (tested.size) for (const v of input.snapshotOf(view.spec.selection.datasetVersionId, view.metadataVersion).variables) if (v.quasiIdentifier && tested.has(v.key)) identifying.set(v.key, label(v))
+  }
+  const quasi = [...identifying].map(([key, l]) => ({ key, label: l }))
   const refsWhere = (test: (s: (typeof ok)[number]) => boolean) => ok.filter(test).map((s) => s.ref)
 
   // ---- checks, most serious first
@@ -201,12 +237,17 @@ export function buildPaper(input: PaperInput): PaperText {
     if (!s.view) fix(`gone-${s.f.id}-${s.p.viewId}`, `${s.ref} is missing`, 'Its saved view was deleted. Remove it from the figure or add another view.')
     else if (s.p.content?.problem) fix(`problem-${s.f.id}-${s.p.viewId}`, `${s.ref} cannot be drawn`, s.p.content.problem, { kind: 'open', viewId: s.p.viewId, figureId: s.f.id })
   }
-  for (const s of ok) if (s.p.stale) fix(`stale-${s.f.id}-${s.p.viewId}`, `${s.ref} uses older labels, units or exclusions`, 'Something it shows was edited after it was added. Update it to use the current information; the earlier view is kept.', { kind: 'refresh', viewId: s.p.viewId, figureId: s.f.id })
-  if (tableStale) fix('stale-table', 'Table 1 uses older labels, units or exclusions', 'Something it shows was edited after its figure was added. Update it to use the current information; the earlier view is kept.', { kind: 'refresh', viewId: draft.table!.viewId, figureId: '' })
+  for (const s of ok) if (s.p.stale) fix(`stale-${s.f.id}-${s.p.viewId}`, `${s.ref} uses older labels, units, definitions or exclusions`, 'Something it shows was edited after it was added. Update it to use the current information; the earlier view is kept.', { kind: 'refresh', viewId: s.p.viewId, figureId: s.f.id })
+  if (tableStale) fix('stale-table', 'Table 1 uses older labels, units, definitions or exclusions', 'Something it shows was edited after its figure was added. Update it to use the current information; the earlier view is kept.', { kind: 'refresh', viewId: draft.table!.viewId, figureId: '' })
   if (table?.summary.problem) fix('table-problem', 'Table 1 cannot be made', table.summary.problem)
   for (const s of ok) if (s.p.content.blocked) fix(`blocked-${s.f.id}-${s.p.viewId}`, `${s.ref} pools repeated visits`, `${s.p.content.repeats.rows} observations come from ${s.p.content.repeats.participants} participants, so no test is reported. Limit the chart to one visit and add it again.`, { kind: 'open', viewId: s.p.viewId, figureId: s.f.id })
-  const versions = [...new Set(ok.map((s) => s.view.spec.selection.datasetVersionId))]
-  if (versions.length > 1) fix('versions', 'Figures use different dataset versions', `${listText([...new Set(ok.map((s) => `version ${s.view.datasetVersionNumber}`))])} are mixed. Remake every figure from one version.`)
+  const sources = [...ok.map((s) => ({ ref: s.ref, view: s.view })), ...(tableView ? [{ ref: 'Table 1', view: tableView }] : [])]
+  const versions = new Map<string, { number: number; refs: string[] }>()
+  for (const s of sources) {
+    const id = s.view.spec.selection.datasetVersionId
+    versions.set(id, { number: s.view.datasetVersionNumber, refs: [...(versions.get(id)?.refs ?? []), s.ref] })
+  }
+  if (versions.size > 1) fix('versions', 'More than one dataset version is used', `${[...versions.values()].map((v) => `Version ${v.number}: ${listText(v.refs)}`).join('. ')}. Remake them from one version.`)
   const needsUnit = all.filter((v) => quantities.has(v.key))
   const noUnit = needsUnit.filter((v) => !v.meta.unit.value)
   if (noUnit.length) fix('units', `${countOf(noUnit.length, 'measure has', 'measures have')} no unit`, `${names(noUnit)}. Axis titles read “unit unknown” until it is entered.`, { kind: 'measurements' })
@@ -230,15 +271,15 @@ export function buildPaper(input: PaperInput): PaperText {
   if (table?.summary.smallestCount && table.summary.smallestCount < SMALL_GROUP) small.push(`a cell in Table 1 (n = ${table.summary.smallestCount})`)
   if (small.length) review('small', 'Small groups could identify someone', `${listText(small)}. Merge or suppress groups under ${SMALL_GROUP} if your data agreement asks for it.`)
   if (quasi.length) review('quasi', `${countOf(quasi.length, 'possible identifier is', 'possible identifiers are')} shown`, `${listText(quasi.map((q) => q.label))}. Check that your ethics approval allows them in print.`)
-  const reported = [...new Map(ok.map((s) => [s.p.viewId, s.p.content.tests.length])).values()].reduce((n, t) => n + t, 0)
+  const reported = paperTests(figures).reduce((n, a) => n + a.tests.length, 0)
   const project = Math.max(input.register.tests, reported)
-  if (project) review('tests', `${reported} of ${project} recorded p-values are in this paper`, `This project has ${countOf(input.register.analyses, 'recorded analysis', 'recorded analyses')}. Say which were planned in advance, and do not choose what to report by its p-value.`)
+  if (project) review('tests', `${reported} of ${project} recorded p-values are in this paper`, `This project has ${countOf(input.register.analyses, 'recorded analysis', 'recorded analyses')}. Say which were planned in advance, and do not choose what to report by its p-value. Every test behind this paper is listed in “All tests.csv” in the exported folder.`)
   if (ok.length) review('statistician', 'Ask a statistician to review the analysis', 'This app explores data. It has no covariate adjustment, repeated-measures models or correction across analyses.')
 
   // ---- text
   const methods = new Set<MethodKey>(ok.flatMap((s) => s.p.content.methods))
   if (table && !table.summary.problem) methods.add('table').add('describe')
-  const order: MethodKey[] = ['describe', 'table', 'normality', 'two', 'many', 'correlation', 'regression', 'correlationMatrix', 'heatmap', 'pca']
+  const order: MethodKey[] = ['describe', 'table', 'normality', 'two', 'many', 'correlation', 'regression', 'logAxis', 'correlationMatrix', 'heatmap', 'pca']
   const used = ok[0] ?? null
   const methodsText: string[] = []
   if (used) {
@@ -254,7 +295,7 @@ export function buildPaper(input: PaperInput): PaperText {
         reported ? 'All tests were two-sided, with 95% confidence intervals, and each participant contributed one observation to every test.' : null,
         'Missing values were not imputed. Values reported only as below or above a limit were left out, not replaced by the limit.',
         [...policies].map(([q, refs]) => (policies.size > 1 ? `${listText(refs)}: ${q}` : q)).join(' '),
-        reported ? `Analyses were exploratory. p-values were not adjusted for the number of analyses; ${project} were computed in the project and ${reported} are reported here.` : 'Analyses were exploratory and descriptive.'
+        reported ? `Analyses were exploratory, and p-values were not adjusted for their number. ${countOf(project, 'p-value was', 'p-values were')} computed in the project; the ${reported} from the analyses reported here, including checks of assumptions, are listed in the supplementary table of tests.` : 'Analyses were exploratory and descriptive.'
       ].filter(Boolean).join(' '),
       `Figures and summaries were made with ${input.app} from dataset version ${snap.versionNumber} (source file SHA-256 ${snap.sourceSha256.slice(0, 16)}…).`
     )

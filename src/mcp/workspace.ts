@@ -17,6 +17,16 @@ export interface PrivacyPolicy {
    * saved-view names and descriptions. Off by default, because that text is how a workbook explains itself.
    */
   withholdFreeText?: boolean
+  /**
+   * Fewest values a distribution summary (mean, SD, median, quartiles, intervals, skewness...) is computed from.
+   * With fewer, those few values can be worked out from the summary, so only n is returned. Default max(10, 2k).
+   */
+  minSummaryN?: number
+}
+
+/** The minimum n for a distribution summary in effect: the policy's, or max(10, 2 × the minimum cell size). */
+export function minSummaryN(policy: PrivacyPolicy): number {
+  return policy.minSummaryN ?? Math.max(10, 2 * policy.minCellSize)
 }
 
 export const DEFAULT_POLICY: PrivacyPolicy = { mode: 'aggregate', minCellSize: 5, showExtremes: false, withholdFreeText: false }

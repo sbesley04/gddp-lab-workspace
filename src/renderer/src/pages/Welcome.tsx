@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { FolderOpen, FolderPlus, FlaskConical, ArchiveRestore, Clock, ShieldCheck, WifiOff, X } from 'lucide-react'
 import { call } from '../api'
 import { useStore, errorText, type ProjectState } from '../store'
@@ -15,6 +15,8 @@ export function Welcome() {
   const [recent, setRecent] = useState<Recent[]>([])
   const [name, setName] = useState('BARI-CNS study')
   const [busy, setBusy] = useState<string | null>(null)
+  // Set synchronously, so a double click cannot start two creates or opens before the buttons re-render disabled.
+  const inFlight = useRef(false)
   const toast = useStore((s) => s.toast)
   // An encrypted backup was chosen: the main process holds the file and waits for its passphrase.
   const [locked, setLocked] = useState<{ token: string; fileName: string; wrong: boolean } | null>(null)
@@ -37,6 +39,8 @@ export function Welcome() {
   }, [])
 
   const run = async (key: string, fn: () => Promise<ProjectState | null | { project: ProjectState; verified?: any }>) => {
+    if (inFlight.current) return
+    inFlight.current = true
     setBusy(key)
     try {
       const r = await fn()
@@ -53,6 +57,7 @@ export function Welcome() {
     } catch (e) {
       toast('error', errorText(e))
     } finally {
+      inFlight.current = false
       setBusy(null)
     }
   }

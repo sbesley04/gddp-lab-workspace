@@ -21,6 +21,7 @@ export function distributionTable(res: DistributionAnalysis): string[][] {
   if (res.many) {
     const m = res.many
     if (m.welch) rows.push([], ['Welch ANOVA', 'F', String(m.welch.f), 'df1', String(m.welch.df1), 'df2', String(m.welch.df2), 'p', String(m.welch.p)])
+    if (m.bf) rows.push(['Brown–Forsythe (equal variances)', 'F', String(m.bf.f), 'df1', String(m.bf.df1), 'df2', String(m.bf.df2), 'p', String(m.bf.p)])
     if (m.classic) rows.push(['One-way ANOVA', 'F', String(m.classic.f), 'df1', String(m.classic.df1), 'df2', String(m.classic.df2), 'p', String(m.classic.p), 'eta²', String(m.classic.etaSquared)])
     if (m.kw) rows.push(['Kruskal–Wallis', 'H', String(m.kw.h), 'df', String(m.kw.df), 'p', String(m.kw.p), 'epsilon²', String(m.kw.epsilonSquared)])
     m.pairs.forEach((p, i) => rows.push([`${p.a} vs ${p.b}`, 'diff', cell(p.t?.diff), 'Welch p', cell(p.t?.p), 'Holm', String(m.holmT[i]), 'MW p', cell(p.mw?.p), 'Holm', String(m.holmMw[i])]))
@@ -91,7 +92,7 @@ export function scatterTestText(res: ScatterAnalysis): string[] {
   const out: string[] = []
   const { pearson, spearman, kendall, fit } = res
   const cors = [
-    pearson && `Pearson's r(${pearson.df}) = ${num(pearson.estimate)}, ${ciText(pearson.ci)}, ${pText(pearson.p)}`,
+    pearson && `Pearson's r(${pearson.df}) = ${num(pearson.estimate)}, ${ciText(pearson.ci)}, ${pText(pearson.p)}${logOf(res) ? ` (${logOf(res)})` : ''}`,
     spearman && `Spearman's ρ = ${num(spearman.estimate)}, ${ciText(spearman.ci)}, ${pText(spearman.p)}`,
     kendall && `Kendall's τ-b = ${num(kendall.estimate)}, ${pText(kendall.p)}`
   ].filter((x): x is string => !!x)
@@ -104,7 +105,7 @@ export function scatterTestText(res: ScatterAnalysis): string[] {
 }
 
 /** Pearson's r and the fit use log10 values on log axes; null when both axes are linear. */
-function logOf(res: ScatterAnalysis): string | null {
+export function logOf(res: ScatterAnalysis): string | null {
   const { transformX, transformY } = res.fi.info
   return transformX && transformY ? 'log10 of both measures' : transformX ? 'log10 of the x measure' : transformY ? 'log10 of the y measure' : null
 }
@@ -114,7 +115,7 @@ export const scatterResultText = (res: ScatterAnalysis) => [...scatterTestText(r
 
 // ---------------------------------------------------------------- methods
 
-export type MethodKey = 'describe' | 'normality' | 'two' | 'many' | 'correlation' | 'regression' | 'correlationMatrix' | 'heatmap' | 'pca' | 'table'
+export type MethodKey = 'describe' | 'normality' | 'two' | 'many' | 'correlation' | 'regression' | 'logAxis' | 'correlationMatrix' | 'heatmap' | 'pca' | 'table'
 
 /** One statement per method, so a paper with several figures says each once. */
 export const METHOD_TEXT: Record<MethodKey, string> = {
@@ -124,6 +125,7 @@ export const METHOD_TEXT: Record<MethodKey, string> = {
   many: "Three or more groups were compared with Welch's heteroscedastic one-way ANOVA, classic one-way ANOVA (η²) and the Kruskal–Wallis test (ε²), with the Brown–Forsythe test for equal variances. Pairwise comparisons used Welch's t-test and the Mann–Whitney test with Holm adjustment.",
   correlation: "Associations between two measures were described with Pearson's r (t test; 95% CI by Fisher's z transformation), Spearman's ρ (t approximation; 95% CI by Fisher's z with the Bonett–Wright standard error) and Kendall's τ-b (tie-corrected normal approximation).",
   regression: "Simple linear regression was fitted by ordinary least squares, with 95% CIs from the t distribution. Residual normality was assessed with the Shapiro–Wilk test and influence with Cook's distance (threshold 4/n).",
+  logAxis: "Where an axis is logarithmic, Pearson's r and the regression use the log10 values of that measure.",
   correlationMatrix: 'Correlation matrices use pairwise complete observations and report coefficients only; no p-values were computed for them.',
   heatmap: 'Heatmaps show z-scores computed per measure over the values shown.',
   pca: 'Principal component analysis used standardised variables and complete cases only.',

@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
 import { strToU8, zipSync } from 'fflate'
-import { buildPaper, emptyPaper, normalizePaper, printStyle, type PaperDraft, type PaperText, type PaperView } from '@core/paper'
+import { buildPaper, emptyPaper, normalizePaper, printStyle, tableSelection, testRows, type PaperDraft, type PaperText, type PaperView } from '@core/paper'
 import { paperBlocks, type DrawnFigure } from '@core/paperDocument'
 import { buildDocx } from '@core/docx'
 import { assertPlainSvg, figureSizeMm, FIGURE_WIDTHS, pngSize, withPngDpi } from '@core/figureSize'
@@ -109,7 +109,7 @@ export interface PaperExportResult {
 function dataPackage(project: Project, draft: PaperDraft, opts: PaperExportOptions, createdAt: string): BoardPackage {
   const ids = [...new Set(draft.figures.flatMap((f) => f.panels))]
   const cards = resolveCards(project, ids.map((viewId, i) => ({ id: viewId, kind: 'view', viewId, x: 0, y: i, w: 640, h: 480, text: null, style: null })), printStyle(draft.look))
-  return buildBoardPackage({ boardName: draft.title.trim() || 'Paper', createdAt, appVersion: APP_VERSION, keyMode: opts.keyMode, keyFor: keyFunction(project, opts.keyMode), cards })
+  return buildBoardPackage({ boardName: draft.title.trim() || 'Paper', createdAt, appVersion: APP_VERSION, keyMode: opts.keyMode, keyFor: keyFunction(project, opts.keyMode), cards, inPaper: true })
 }
 
 const csv = (rows: (string | number | null)[][]) => strToU8('\ufeff' + toCsv(rows).text)
@@ -124,7 +124,7 @@ Made with ${APP}.
 
 - \`Draft.docx\`: methods, results, Table 1, figures with legends, and the checks below. Text in square brackets needs your input.
 - \`figures/\`: each figure as PDF (vector, for journals), PNG (600 dpi) and SVG (to edit in Illustrator or Inkscape), at its printed size with 7 pt text.
-- \`tables/\`: Table 1, and group summaries and tests with full precision, as CSV.
+- \`tables/\`: Table 1, and group summaries and tests with full precision, as CSV.${text.tests.reported ? ' `All tests.csv` lists every test behind the paper, for the supplement.' : ''}
 ${withData ? '- `data and code/`: the rows behind each figure with pseudonymous participant keys, and Python code that redraws it. This is participant-level data: share it only as your ethics approval allows.\n' : ''}- \`manifest.json\`: which saved views, dataset and metadata versions each figure came from, with checksums.
 
 Results are exploratory. They describe associations in the selected observations and do not establish cause or treatment effect.
@@ -169,6 +169,7 @@ export async function writePaper(
   if (!drawn.size) throw new Error('There is no figure to export. Add a chart to the paper first.')
   if (text.table && !text.table.summary.problem) out['tables/Table 1.csv'] = csv(summaryTableRows(text.table.summary))
   for (const f of text.figures) for (const p of f.panels) if (p.content?.table) out[`tables/Figure ${f.number}${p.letter ?? ''} statistics.csv`] = csv(p.content.table)
+  if (text.tests.reported) out['tables/All tests.csv'] = csv(testRows(text.figures))
   if (opts.includeData) {
     const pkg = dataPackage(project, draft, opts, createdAt)
     const blocking = pkg.quasiIdentifiers.filter((q) => !opts.confirmedQuasiIdentifiers.includes(q.key))
@@ -196,7 +197,7 @@ export async function writePaper(
         }
       })
     })),
-    table: text.table && !text.table.summary.problem ? { viewId: draft.table!.viewId, visitId: draft.table!.visitId, variables: text.table.summary.variables.map((v) => v.header) } : null,
+    table: text.table && !text.table.summary.problem ? { viewId: draft.table!.viewId, visits: tableSelection(draft.table!, getView(project, draft.table!.viewId)!).visitIds, variables: text.table.summary.variables.map((v) => v.header) } : null,
     checks: text.checks.map((c) => ({ level: c.level, title: c.title, detail: c.detail })),
     integrity: { head: chainHead(project.db) },
     files

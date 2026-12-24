@@ -23,15 +23,17 @@ It is a research tool for **exploration**. Statistical tests and multivariate me
 | AND/OR cohort filters with explicit missing handling; QC inclusion policy with impact counts | Working |
 | Distribution (box + all points; histogram unreleased) and two-measure scatter; linked table; forced axis bounds; chart style editor with presets | Working |
 | Colour-by a categorical variable; display transforms (log2, log10, square root, Box-Cox, centre, z-score, rank) that never change stored data or exports | Working (unreleased) |
-| On-demand statistics: CIs, normality, Welch t / Mann–Whitney / ANOVA / Kruskal–Wallis with effect sizes and Holm-adjusted pairwise tests, Pearson / Spearman / Kendall, linear fit with confidence and prediction bands; copyable tables, APA summaries and methods text | Working, validated against R 4.3 |
+| On-demand statistics: CIs, normality, Welch t / Mann–Whitney / ANOVA / Kruskal–Wallis with effect sizes and Holm-adjusted pairwise tests, Pearson / Spearman / Kendall, linear fit with confidence and prediction bands; copyable tables, results and methods text | Working, validated against R 4.3 |
 | Statistical guardrails: no test, interval or fit when a participant contributes more than one visit (with a one-click fix); percent censored beside every summary; p-values shown without emphasis | Working (unreleased) |
 | Analysis register: every distinct analysis computed, with its p-values, recorded append-only by the main process; shown in History and exported | Working (unreleased) |
 | Record check: the audit log, curation history and analysis register are hash-chained; **Verify** (or `--verify-project`) reports any row changed, removed or added outside the app | Working (unreleased) |
 | Many measures: correlation matrix (no p-values), participant × measure heatmap, and exploratory PCA with a gap suggestion for wide panels and an optional biplot (loading vectors) | Working (unreleased), validated against R |
 | Analysis log in R syntax with per-step and chain fingerprints (History panel, `analysis_log.R` in exports) | Working (unreleased) |
-| Chart download: SVG/PNG, journal and slide size presets, fingerprint footer, `.chart.json` and `.analysis-log.R` sidecars written by the main process | Working (unreleased) |
+| Paper: saved views as numbered figures with panels, legends, Table 1, methods and results text and a pre-submission checklist; exports a Word draft, figures as PDF, PNG (600 dpi) and SVG at 89 or 183 mm, and tables as CSV | Working (unreleased) |
+| Compare board to Jupyter notebook, with one CSV and one image per chart (pseudonymous keys) | Working (unreleased) |
+| Chart download: SVG/PNG, size presets, fingerprint footer, `.chart.json` and `.analysis-log.R` sidecars written by the main process | Working (unreleased) |
 | Saved views pinned to dataset and metadata versions and reproduced after restart; Compare whiteboard of views and notes, exportable as SVG/PNG | Working |
-| First-run tour, ⌘K search and ⌘1–⌘6 shortcuts; wide tables virtualised in both directions; table values reachable with the arrow keys (unreleased) | Working |
+| First-run tour, ⌘K search and ⌘1–⌘7 shortcuts; wide tables virtualised in both directions; table values reachable with the arrow keys (unreleased) | Working |
 | Research-context ZIP (pseudonymous keys, checksums, preview); `analysis_log.R` and `analysis_register.json` are the seventh and eighth files in unreleased builds | Working |
 | Backup and verified restore; optional passphrase encryption (unreleased) | Working |
 | MCP server for AI assistants (read-only, aggregate results, every small count suppressed, extremes withheld, access log) | Working (unreleased), tested on synthetic data only |
@@ -45,7 +47,7 @@ Rows marked *unreleased* are in the source but not in the 0.3.1 installers. [doc
 1. Install from a release your lab provides (or `release/` after building). The app is unsigned, so on macOS right-click it and choose **Open** the first time. On Windows, choose **More info → Run anyway** in SmartScreen.
 2. **Create project** and choose a folder on a local disk (not iCloud, Dropbox, OneDrive or a network drive).
 3. **Import workbook**, confirm `Subject_ID` and `Event Name`, review the checks, then commit.
-4. Use **Explore**, **Measurements**, **Data quality**, **Saved views** and **Export**.
+4. Use **Explore**, **Measurements**, **Data quality**, **Saved views**, **Paper** and **Export**. For a manuscript, press **Add to paper** on a chart.
 
 **Open synthetic demo** loads invented data you can use to learn the app safely. Full guide: [docs/USER_GUIDE.md](docs/USER_GUIDE.md).
 
@@ -62,7 +64,7 @@ npm run dev
 | Command | Purpose |
 | --- | --- |
 | `npm run typecheck` | TypeScript |
-| `npm test` | Vitest unit and integration tests (203, synthetic data only; about 20 seconds) |
+| `npm test` | Vitest unit and integration tests (262, synthetic data only; about a minute) |
 | `npm run e2e` | Builds, then runs the Playwright UI tests |
 | `npm run test:reference` | Opt-in checks against a local real workbook (counts only) |
 | `npm run reference:check` | Regenerates the R reference values and compares them with the committed files (needs R) |

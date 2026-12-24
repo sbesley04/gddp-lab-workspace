@@ -8,7 +8,7 @@ Not in any installer yet. Build from source to use it.
 
 ### Changes that affect existing projects and files
 
-- Two database upgrades happen the first time a project is opened (analysis register, record chain). The app keeps a copy of the database as it was, named `workspace.sqlite.before-schema-<n>.bak`, in the project folder.
+- Three database upgrades happen the first time a project is opened (analysis register, record chain, paper draft). The app keeps a copy of the database as it was, named `workspace.sqlite.before-schema-<n>.bak`, in the project folder.
 - After that upgrade, the MCP server refuses a project until the app has opened it once.
 - Every analysis-log fingerprint (formerly "signature") changes. Charts saved earlier keep the old 8-character value in their footer.
 - The research-context package has two more files, `analysis_log.R` and `analysis_register.json`. In `manifest.json`, `analysisLog.signature` is now `analysisLog.fingerprint`.
@@ -18,6 +18,8 @@ Not in any installer yet. Build from source to use it.
 
 ### Added
 
+- **Paper** page. **Add to paper** in Explore turns a chart into a numbered figure with its legend. The page adds Table 1, methods and results text and a checklist of what to settle before submitting, and exports a Word draft, figures as PDF, PNG (600 dpi) and SVG at journal column widths, and tables as CSV.
+- Compare boards export to a Jupyter notebook with one CSV and one image per chart.
 - Statistical guardrails: no test, confidence interval or fit when a participant contributes more than one visit, with a one-click fix; percent censored beside every summary; p-values shown without emphasis; visit and participant wording taken from the rows analysed.
 - Analysis register: every distinct analysis computed, with its p-values, recorded by the main process and never edited. Shown in History and exported.
 - Record check: the audit log, curation history and analysis register are hash-chained. **Verify** in the sidebar and `--verify-project <folder>` report any entry changed, removed or added outside the app.
@@ -37,10 +39,20 @@ Not in any installer yet. Build from source to use it.
 
 ### Changed
 
+- Explore's main button is **Add to paper**. **Export selection** is the main button in the Table view, and the Export page is where it was.
+- The statistics panel's **APA summary** is now **Results text**. It uses the wording of the Paper page.
+- The Explore summary rounds to the precision of the data; hover for more digits.
+- Chart download sizes are named by their pixels. They were called journal sizes but did not set a printed width.
+- Pages are ⌘1–⌘7; Export moved from ⌘6 to ⌘7.
 - Reloading after a curation edit no longer re-reads or re-sends the imported data. On a large dataset this takes milliseconds instead of seconds.
 
 ### Fixed
 
+- The button that closes a project was cut off at the edge of the sidebar.
+- Values that are missing were left blank in the heatmap and correlation matrix, though the note said they were grey. They are grey now.
+- Long measure names on PCA arrows were cut off at the edge of the chart.
+- At the smallest window size, buttons at the top of Explore and the bottom of the sidebar were cut off.
+- A histogram's axis said “Participants” when some participants had several observations.
 - Numbered visits sort numerically on import (Month 2 before Month 6).
 - Chart SVG and PNG exports were malformed XML with the system and serif fonts.
 - The direct Box-Cox formula lost precision at large |λ|.

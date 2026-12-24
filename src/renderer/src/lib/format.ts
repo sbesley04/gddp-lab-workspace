@@ -2,17 +2,7 @@ import type { MetaField, VariableInfo, QcCategory, InterpretationStatus } from '
 import { QC_CATEGORY_LABELS } from '@core/types'
 export { formatNumber, displayValue } from '@core/values'
 
-export const label = (v: VariableInfo) => v.meta.displayLabel.value ?? v.header
-
-export function unitText(v: VariableInfo): string {
-  const u = v.meta.unit
-  if (!u.value) return 'unit unknown'
-  return u.status === 'confirmed' ? u.value : `${u.value}, ${u.status}`
-}
-
-export function axisTitle(v: VariableInfo): string {
-  return `${label(v)} (${unitText(v)})`
-}
+export { label, unitText, axisTitle, qcPolicyText } from '@core/labels'
 
 export const STATUS_TEXT: Record<MetaField['status'], string> = { unknown: 'Unknown', tentative: 'Tentative', confirmed: 'Confirmed' }
 
@@ -61,13 +51,6 @@ export function areaOf(v: VariableInfo) {
 
 export function isMeasure(v: VariableInfo) {
   return v.role === 'measure'
-}
-
-/** Plain-language QC policy. Curator exclusions are deliberate decisions and are honoured by default. */
-export function qcPolicyText(qc: QcCategory[]): string {
-  const other = qc.filter((c) => c !== 'curator_exclusion')
-  const base = other.length === 0 ? 'Flagged included' : `Excluding ${other.map((c) => QC_CATEGORY_LABELS[c]).join(', ')}`
-  return qc.includes('curator_exclusion') ? base : `${base} · curator exclusions ignored`
 }
 
 export const FIELD_TEXT: Record<string, string> = { unit: 'unit', definition: 'definition', specimen: 'specimen', scoreType: 'score type' }

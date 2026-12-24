@@ -29,7 +29,7 @@ export interface ProjectState {
   isDemo: boolean
 }
 
-export type Page = 'overview' | 'explore' | 'measurements' | 'quality' | 'views' | 'export'
+export type Page = 'overview' | 'explore' | 'measurements' | 'quality' | 'views' | 'paper' | 'export'
 
 export interface Toast {
   id: number
@@ -53,6 +53,8 @@ interface State {
   /** null = current metadata; a number pins the snapshot to that metadata version (saved views). */
   asOf: number | null
   viewContext: ViewContext | null
+  /** The figure being edited in Explore, when it was opened from the Paper page. */
+  paperEdit: { viewId: string; label: string } | null
   visitIds: string[] | 'all'
   filter: FilterGroup
   qcExclude: QcCategory[]
@@ -163,6 +165,7 @@ export const useStore = create<State>((set, get) => ({
   loading: false,
   asOf: null,
   viewContext: null,
+  paperEdit: null,
   visitIds: 'all',
   filter: emptyFilter(),
   qcExclude: [...DEFAULT_QC_POLICY.exclude],
@@ -183,7 +186,7 @@ export const useStore = create<State>((set, get) => ({
     void navigate(() => set({ page }))
   },
   setProject: async (project) => {
-    set({ project, snapshot: null, versionId: null, asOf: null, viewContext: null, filter: emptyFilter(), qcExclude: [...DEFAULT_QC_POLICY.exclude], visitIds: 'all', chart: defaultChart(), highlight: [], hover: null, inspected: null })
+    set({ project, snapshot: null, versionId: null, asOf: null, viewContext: null, paperEdit: null, filter: emptyFilter(), qcExclude: [...DEFAULT_QC_POLICY.exclude], visitIds: 'all', chart: defaultChart(), highlight: [], hover: null, inspected: null })
     if (project?.versions[0]) await get().loadVersion(project.versions[0].id)
   },
   refreshProject: async () => {
@@ -243,8 +246,9 @@ export const useStore = create<State>((set, get) => ({
       visitIds: sel.visitIds,
       chart: normalizeChart(view.spec.chart),
       statsOpen: !!view.spec.chart.analysis?.requested,
+      paperEdit: null,
       viewContext: { id: view.id, name: view.name, metadataVersion: view.metadataVersion, changedSince: useCurrent ? 0 : view.metadataChangedSince },
-      page: view.spec.chart.type === 'table' ? 'explore' : 'explore'
+      page: 'explore'
     })
   },
   useCurrentMetadata: async () => {

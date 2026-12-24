@@ -18,11 +18,12 @@
 | 0.4.0 | 2026-11-19 | Faster reload after curation edits on large datasets |
 | 0.4.0 | 2026-11-19 | Packaged build checked; `--self-test` and `--verify-project` no longer hang while the app is open |
 | 0.4.0 | 2026-12-07 | Released with everything above, plus stricter MCP disclosure control, a bug sweep and navigation guards; **current installers** |
+| Unreleased | 2026-12-24 | Paper page (figures, legends, Table 1, checks, Word draft, PDF figures); Compare board to Jupyter notebook |
 
 ## Current test inventory
 
-- `npm test`: 287 Vitest tests in 31 files, all on synthetic data (including 49 for the MCP server, 29 of them adversarial disclosure checks, 13 for the statistical guardrails, 6 for record integrity, 6 property tests for the selection engine, 3 for the performance budget and 7 for the lab-release script). The performance test imports a large synthetic file, so the run takes about 15 seconds.
-- `npm run e2e`: Playwright, 19 tests. The full UI workflow, `--self-test` and `--verify-project` while the app is open (`e2e/standalone.spec.ts`), the confirm dialog, unsaved-changes and double-submit guards and filter validation (`e2e/guards.spec.ts`), area selection on the scatter chart (`e2e/brush.spec.ts`), the comparison of two imports (`e2e/versions.spec.ts`), a REDCap export and data dictionary (`e2e/redcap.spec.ts`), the accessibility checks (`e2e/accessibility.spec.ts`), chart downloads (`e2e/charts.spec.ts`), the tour, wide table, PCA and many-measures views (`e2e/tour-table.spec.ts`), the statistical guardrails, the record check and the error boundary (`e2e/guardrails.spec.ts`), and screenshots of every screen in light and dark mode.
+- `npm test`: 358 Vitest tests in 37 files, all on synthetic data (including 32 for paper drafts and their export, 4 for where a chart draws its intervals, 35 for board notebooks, 49 for the MCP server, 29 of them adversarial disclosure checks, 13 for the statistical guardrails, 6 for record integrity, 6 property tests for the selection engine, 3 for the performance budget and 7 for the lab-release script). The performance test imports a large synthetic file, so the run takes about a minute.
+- `npm run e2e`: Playwright, 21 tests. The full UI workflow, the way from a chart to an exported paper (`e2e/paper.spec.ts`), `--self-test` and `--verify-project` while the app is open (`e2e/standalone.spec.ts`), the confirm dialog, unsaved-changes and double-submit guards and filter validation (`e2e/guards.spec.ts`), area selection on the scatter chart (`e2e/brush.spec.ts`), the comparison of two imports (`e2e/versions.spec.ts`), a REDCap export and data dictionary (`e2e/redcap.spec.ts`), the accessibility checks and the smallest window (`e2e/accessibility.spec.ts`), chart downloads (`e2e/charts.spec.ts`), the tour, wide table, PCA and many-measures views (`e2e/tour-table.spec.ts`), the statistical guardrails, the record check and the error boundary (`e2e/guardrails.spec.ts`), and screenshots of every screen in light and dark mode.
 - `npm run reference:check`: regenerates the three R reference files and compares them with the committed ones (needs R with jsonlite and car).
 - `npm run test:reference`: opt-in, local-only checks against the real workbook; expected counts live in a git-ignored file.
 - `--self-test`: packaged-build smoke test. CI runs it on the app installed from the real DMG (natively and under Rosetta) and from the real Windows setup file.
@@ -60,7 +61,7 @@ Verified on 2026-10-22 on macOS 26.5 (Apple Silicon), Node 24.14, Electron 44.9.
 | Forced axis bounds (out-of-bounds points counted) | E2E checks the notice; values outside bounds still enter statistics |
 | Box plots sized consistently (fixed height, capped box width, horizontal scroll for many groups) | Screenshot review in light and dark mode |
 | Chart style editor and presets, saved with views; schema rejects malformed colours | `tests/features.test.ts`; screenshots |
-| On-demand statistics with p-values, CIs and effect sizes; TSV, APA and methods-text copy | `tests/inference.test.ts`: every statistic matches R 4.3 reference values; E2E checks the panel appears only after Compute |
+| On-demand statistics with p-values, CIs and effect sizes; TSV, results-text and methods-text copy | `tests/inference.test.ts`: every statistic matches R 4.3 reference values; E2E checks the panel appears only after Compute |
 | Compare whiteboard (drag, resize, notes, styles, SVG/PNG export, persists across restart) | `tests/features.test.ts` (service), E2E (add views, drag, restart, layout kept, SVG export contains both charts) |
 | Older saved views keep working | `normalizeChart` and schema test with a 0.1-style spec |
 
@@ -99,7 +100,7 @@ From the lab meeting notes (R command history, edit signatures, PCA, covariates,
 | Correlation matrix (Spearman/Pearson, pairwise complete, no p-values) and participant × measure heatmap, sharing one variable set with PCA | `tests/matrix.test.ts` against R `cor(use = "pairwise.complete.obs")` with ties and missing values (`tools/multivariate_reference.R`); heatmap ordering and z-scores; E2E |
 | PCA gap suggestion (drop variables with gaps in more than 10% of rows when that regains participants) | `tests/pca.test.ts` |
 
-Real workbook (`npm run test:reference`, counts only): import and export checks pass. The correlation matrix, heatmap, PCA, histograms and analysis log run on the largest numeric area (157 variables) without invalid values, and the log contains neither participant IDs nor the file name. Complete-case PCA over that whole area keeps only 13 of 40 rows, which is what the gap suggestion is for.
+Real workbook (`npm run test:reference`, counts only): import and export checks pass. The correlation matrix, heatmap, PCA, histograms and analysis log run on the largest numeric area without invalid values, and the log contains neither participant IDs nor the file name. Complete-case PCA over that whole area keeps only a minority of rows, which is what the gap suggestion is for.
 
 Packaged build (macOS arm64, `--dir`, unsigned): `--self-test` passes all steps, including the analysis log in the export and a PCA and correlation run. `npm run e2e:packaged` cannot work by design (the inspect fuse is disabled); it now fails at once with that explanation instead of hanging.
 
@@ -260,6 +261,55 @@ GitHub Actions could not start runs for the repository that day: two runs ended 
 | Windows setup (`electron-builder --win`, built on macOS) | Built. **Not run**: no Windows machine, and CI could not start. Run its self-test when CI is back, or on a Windows PC, before relying on it |
 
 Not done: no physical Intel Mac; the Windows install wizard has not been clicked through by hand; `npm run test:reference` (the real-workbook check) was not run.
+
+## Unreleased: paper drafts and notebooks (2026-12-24)
+
+| Feature | Verification |
+| --- | --- |
+| **Add to paper** saves the chart as a pinned view and appends it as a figure; the same chart is not added twice; a chart opened from the paper replaces the one it came from | `e2e/paper.spec.ts` |
+| Legends, results and methods are written by the main process from the pinned views; the statistics panel copies the same wording | `tests/paper.test.ts` (against hand-worked sentences), `tests/paperExport.test.ts` |
+| Table 1: counts and percentages, mean (SD), median [IQR] or both, by group; refuses repeated visits; no p-values | `tests/paper.test.ts` (hand-worked values) |
+| Checklist: missing units, definitions and labels, stale metadata, repeated visits, flagged values, censoring, small groups, possible identifiers, different selections, Table 1 without its figure, share of recorded p-values reported | `tests/paper.test.ts` |
+| Export: Word draft, each figure as PDF, PNG and SVG at 89 or 183 mm, tables as CSV, manifest with checksums; participant-level data and Python code only on request | `tests/paperExport.test.ts`; `e2e/paper.spec.ts` checks the PDF page size, that its text is text, the PNG width at 600 dpi, the Word file's content, and that no participant ID or network request appears |
+| A picture sent by the window is written only if its SVG uses an allow-list of drawing tags and its size matches the figure | `tests/paperExport.test.ts` |
+| Compare board → Notebook package: a Jupyter notebook with one CSV and one image per chart | `tests/boardNotebook.test.ts`, `tests/boardNotebookPython.test.ts` (runs the generated Python when it is installed), `tests/boardExport.test.ts`, `e2e/workflow.spec.ts` |
+
+Drawing every chart type at print size showed four faults on screen as well, now fixed:
+
+| Fault | Check |
+| --- | --- |
+| Missing values in the heatmap and undefined pairs in the correlation matrix were left blank, although the note called them grey | `e2e/tour-table.spec.ts` counts the grey heatmap cells against the note |
+| Long measure names on PCA arrows were cut off at the edge of the chart | Seen on the synthetic demo; no automated check |
+| The last row of the sidebar was cut off in the smallest window | `e2e/accessibility.spec.ts` |
+| A histogram's axis said "Participants" when participants had several observations | No automated check |
+
+A separate review of the code, before release, found ten more. Three were on screen in 0.4.0 as well, marked *. All are fixed:
+
+| Fault | Check |
+| --- | --- |
+| * The confidence band was drawn from zero when its lower bound was negative | `tests/chartDrawing.test.ts` reads the band's position from the drawing; it fails without the fix |
+| * On a log axis the mean beside a box used positive values only, unlike the results text; the legend did not say when boxes are cut at the axis limits | `tests/chartDrawing.test.ts` |
+| Two charts of one analysis had their p-values counted twice, and some counted p-values were in no exported file | `tests/paper.test.ts`, `tests/paperExport.test.ts` |
+| * The results text did not say that Pearson's r uses log10 values on log axes | `tests/paper.test.ts` |
+| A later unit, label, definition or exclusion was not always noticed, so a figure kept old text without a warning | `tests/paper.test.ts`, for scatter, correlation and heatmap |
+| Table 1 could describe a chart, visit or dataset version that no figure used | `tests/paper.test.ts`, `e2e/paper.spec.ts` |
+| The legend said visits were pooled when the measure was taken at one visit | `tests/paper.test.ts` |
+| Rounding hid differences above one million and below one millionth | `tests/paper.test.ts` |
+| A possible identifier used only in a filter was written out without being listed for confirmation | `tests/paper.test.ts`, `tests/boardNotebook.test.ts` |
+| The data folder of a paper named images and a manifest that are not in it | `tests/paperExport.test.ts` |
+
+The area-selection test also failed now and then on 0.4.0. The cause was a fault in the app: a pause of about 0.15 s during a drag redrew the chart and ended the drag. `e2e/brush.spec.ts` now pauses on purpose.
+
+The first run on GitHub (2026-12-24) found two more, which the tests here had missed because they used a large window and an idle computer:
+
+| Fault | Check |
+| --- | --- |
+| In a window under 1180 px wide, the Paper page's checklist stayed pinned and covered buttons such as **Make Table 1** | `e2e/paper.spec.ts` runs that part in the smallest window |
+| After a confirmation closed, focus went back to where it had been even if the user had moved it since (also in 0.4.0) | `e2e/guards.spec.ts` delays that step on purpose |
+
+The same run failed on Windows because two tests compared folder paths written with `/` to paths written with `\`. The exported files were right.
+
+Not done: journal-specific templates, TIFF or EPS files, reference management, free placement of panels, editing the generated text in the app (edit it in Word), and a legend that explains significance marks (none are drawn).
 
 ## Remaining work
 

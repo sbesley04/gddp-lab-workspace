@@ -6,8 +6,8 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { launch } from './helpers'
 
-/** Drag between two points given as fractions of the chart; both must lie inside the plot grid. */
-async function drag(page: Page, from: [number, number], to: [number, number]) {
+/** Drag between two points given as fractions of the chart; both must lie inside the plot grid. `pause` holds the pointer still partway, as a careful person does. */
+async function drag(page: Page, from: [number, number], to: [number, number], pause = 0) {
   await page.locator('.chart-host').first().scrollIntoViewIfNeeded()
   const box = (await page.locator('.chart-host').first().boundingBox())!
   const at = (f: [number, number]) => [box.x + box.width * f[0], box.y + box.height * f[1]] as const
@@ -15,6 +15,8 @@ async function drag(page: Page, from: [number, number], to: [number, number]) {
   const [x1, y1] = at(to)
   await page.mouse.move(x0, y0, { steps: 3 })
   await page.mouse.down()
+  await page.mouse.move(x0 + (x1 - x0) * 0.03, y0 + (y1 - y0) * 0.03, { steps: 4 })
+  if (pause) await page.waitForTimeout(pause)
   await page.mouse.move((x0 + x1) / 2, (y0 + y1) / 2, { steps: 10 })
   await page.mouse.move(x1, y1, { steps: 10 })
   await page.mouse.up()
@@ -61,6 +63,13 @@ test('select area keeps working after the first drag', async () => {
   await page.getByTestId('highlight-clear').click()
   await expect(chip).toHaveCount(0)
   await expect(table).toHaveCount(allPairs)
+
+  // Holding still partway must not end the drag: the whole rectangle is selected when the button is released.
+  await drag(page, [0.14, 0.2], [0.95, 0.85], 400)
+  await expect(chip).toBeVisible()
+  await expect.poll(chipCount).toBe(first)
+  await page.getByTestId('highlight-clear').click()
+  await expect(chip).toHaveCount(0)
 
   // A drawn area belongs to its axes: changing the compare measure drops it and its highlight, and the redraw does not
   // re-apply the old rectangle to the new axes.

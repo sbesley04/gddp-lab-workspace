@@ -13,7 +13,6 @@ import { recordAnalysis } from '../src/main/register'
 import { createBackup, restoreBackup } from '../src/main/backup'
 import { writeContextExport } from '../src/main/exportService'
 import { CHAIN_GENESIS, chainHead, expectedTriggers, linkHash, startChain, verifyIntegrity } from '../src/main/integrity'
-import { MIGRATIONS } from '../src/main/db/migrations'
 import { emptyFilter } from '@core/types'
 import { decideFormat, editVariableMeta, nameSegment, setCellExclusion, setCovariate, setQuasiIdentifier, setStudyContext } from '../src/main/curation'
 
@@ -218,8 +217,8 @@ describe('integrity chain', () => {
     const { dir, p, folder } = seeded('Legacy')
     p.close()
     try {
-      // Put the project back to the previous schema, as an older app version would have left it.
-      tamper(folder, `DROP TABLE integrity_chain; DELETE FROM meta WHERE key = 'integrity_chain_started'; DELETE FROM schema_migrations WHERE version = ${MIGRATIONS.length}`)
+      // Put the project back to schema 3, as the app version before chains (schema 4) would have left it.
+      tamper(folder, "DROP TABLE paper_draft; DROP TABLE integrity_chain; DELETE FROM meta WHERE key = 'integrity_chain_started'; DELETE FROM schema_migrations WHERE version >= 4")
       const up = Project.open(folder)
       const r = verifyIntegrity(up.db)
       expect(r.ok).toBe(true)

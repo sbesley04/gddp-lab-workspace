@@ -8,8 +8,8 @@ import type { CorrelationMatrix, HeatmapData } from '@core/matrix'
 import type { PcaPlot, PcaResult } from '@core/pca'
 import { biplotScale, biplotVectors } from '@core/pca'
 import { FONT_STACKS } from '@core/chartStyle'
-import { describe, linearFit } from '@core/analysis'
-import { fitInputs, overlaysAllowed } from '@core/analysisRun'
+import { linearFit } from '@core/analysis'
+import { fitInputs, meanMarker, overlaysAllowed } from '@core/analysisRun'
 import { formatNumber } from '@core/values'
 import { axisTitle, label } from '../lib/format'
 import { cssVar, jitter } from './EChart'
@@ -25,6 +25,8 @@ export interface BuildCtx {
   subtitle: string
   /** Label of the colour-by covariate, shown at the start of the legend. */
   colorTitle?: string | null
+  /** Draw without participant identifiers (heatmap row labels), for images that leave the app. */
+  hideParticipantIds?: boolean
 }
 
 export interface Built {
@@ -195,20 +197,21 @@ export function distributionOption(data: DistributionData, measure: VariableInfo
   const independent = overlaysAllowed(data.groups.flatMap((g) => g.points))
   if (chart.analysis.requested && chart.analysis.meanCi && !independent) notices.push('Mean ± 95% CI is not drawn: some participants contribute more than one visit. Restrict the selection to one visit.')
   if (chart.analysis.requested && chart.analysis.meanCi && independent) {
-    const bars = data.groups.map((g, gi) => {
-      const d = describe(g.points.map((x) => x.value))
-      return d.meanCi ? [gi, d.mean, d.meanCi.lower, d.meanCi.upper] : null
-    })
+    const markers = data.groups.map((g) => meanMarker(g, scale))
+    const bars = markers.map((m, gi) => (m ? [gi, m.mean, m.lower, m.upper] : null))
+    if (data.groups.some((g, gi) => !markers[gi] && meanMarker(g, 'linear'))) notices.push('Mean ± 95% CI is not drawn for a group with a value, or an interval, at zero or below: the log axis cannot show it.')
     series.push({
       type: 'custom',
       z: 4,
+      clip: true,
       data: bars.filter(Boolean),
       renderItem: (_params: any, api: any) => {
         const x = api.value(0)
         const [cx, cm] = api.coord([x, api.value(1)])
         const [, lo] = api.coord([x, api.value(2)])
         const [, hi] = api.coord([x, api.value(3)])
-        const off = 34
+        // Beside the box, but inside the group's own band when a figure is narrow.
+        const off = Math.min(34, api.size([1, 0])[0] / 2 - 8)
         const st = { stroke: p.fit, lineWidth: 2 }
         return {
           type: 'group',
@@ -305,8 +308,9 @@ export function scatterOption(data: ScatterData, x: VariableInfo, y: VariableInf
       })
       if (a.confidenceBand) {
         if (!fi.info.transformY) {
-          series.push({ type: 'line', z: 1, silent: true, showSymbol: false, stack: 'ci', data: pts2.map((q) => [q.x, q.lower]), lineStyle: { opacity: 0 }, tooltip: { show: false } })
-          series.push({ type: 'line', z: 1, silent: true, showSymbol: false, stack: 'ci', data: pts2.map((q) => [q.x, q.upper - q.lower]), lineStyle: { opacity: 0 }, areaStyle: { color: hexAlpha(style.fitColor, 0.14) }, tooltip: { show: false } })
+          // 'all': by default ECharts stacks only values of the same sign, which moves the band when its lower bound is negative.
+          series.push({ type: 'line', z: 1, silent: true, showSymbol: false, stack: 'ci', stackStrategy: 'all', data: pts2.map((q) => [q.x, q.lower]), lineStyle: { opacity: 0 }, tooltip: { show: false } })
+          series.push({ type: 'line', z: 1, silent: true, showSymbol: false, stack: 'ci', stackStrategy: 'all', data: pts2.map((q) => [q.x, q.upper - q.lower]), lineStyle: { opacity: 0 }, areaStyle: { color: hexAlpha(style.fitColor, 0.14) }, tooltip: { show: false } })
         } else {
           series.push(line('lower', true, 1))
           series.push(line('upper', true, 1))
@@ -401,6 +405,13 @@ export function pcaOption(plot: PcaPlot, xi: number, yi: number, chart: FullChar
         const left = [x1 - head * Math.cos(ang - 0.4), y1 - head * Math.sin(ang - 0.4)]
         const right = [x1 - head * Math.cos(ang + 0.4), y1 - head * Math.sin(ang + 0.4)]
         const name = vectors[params.dataIndex] ? plot.variables[vectors[params.dataIndex].index]?.label ?? '' : ''
+        const size = style.fontSize - 1
+        // A name that would run past the edge of the plot is moved inwards, so it is never cut off.
+        const toRight = Math.cos(ang) >= 0
+        const room = name.length * size * 0.58
+        const { x: plotX, width: plotW } = params.coordSys
+        const at = x1 + 6 * Math.cos(ang)
+        const nameX = toRight ? Math.max(plotX, Math.min(at, plotX + plotW - room)) : Math.min(plotX + plotW, Math.max(at, plotX + room))
         return {
           type: 'group',
           children: [
@@ -408,9 +419,9 @@ export function pcaOption(plot: PcaPlot, xi: number, yi: number, chart: FullChar
             { type: 'polygon', shape: { points: [[x1, y1], left, right] }, style: { fill: ink } },
             {
               type: 'text',
-              x: x1 + 6 * Math.cos(ang),
+              x: nameX,
               y: y1 + 6 * Math.sin(ang),
-              style: { text: name, fill: p.text, fontSize: style.fontSize - 1, fontFamily: p.font, align: Math.cos(ang) >= 0 ? 'left' : 'right', verticalAlign: Math.sin(ang) >= 0 ? 'top' : 'bottom' }
+              style: { text: name, fill: p.text, fontSize: size, fontFamily: p.font, align: toRight ? 'left' : 'right', verticalAlign: Math.sin(ang) >= 0 ? 'top' : 'bottom' }
             }
           ]
         }
@@ -494,7 +505,7 @@ export function histogramOption(data: DistributionData, measure: VariableInfo, g
       }
     },
     xAxis: { type: 'category', data: labels, name: axisTitle(measure), nameLocation: 'middle', nameGap: 34, ...axis(p, style), splitLine: { show: false }, axisLabel: { ...axis(p, style).axisLabel, interval: 'auto' } },
-    yAxis: { type: 'value', name: 'Participants', nameLocation: 'middle', nameGap: 44, minInterval: 1, ...axis(p, style) },
+    yAxis: { type: 'value', name: overlaysAllowed(data.groups.flatMap((g) => g.points)) ? 'Participants' : 'Observations', nameLocation: 'middle', nameGap: 44, minInterval: 1, ...axis(p, style) },
     series: [...series, ...(group ? [{ type: 'bar', name: `${label(group)}:`, data: [], stack: 'h' }] : [])]
   }
   return { option, notices, minWidth: 0 }
@@ -508,6 +519,12 @@ function divergingMap(min: number, max: number, p: ReturnType<typeof palette>, s
   return { type: 'continuous', min, max, calculable: false, orient: 'vertical', right: 6, top: 'middle', itemHeight: 160, itemWidth: 12, seriesIndex, text, inRange: { color: DIVERGING }, textStyle: { color: p.text2, fontSize: style.fontSize - 1 } }
 }
 
+/** Cells without a value. ECharts leaves out empty heatmap cells, so they are drawn as a series of their own. */
+const emptyCells = (cells: any[]) => (cells.length ? [{ type: 'heatmap', data: cells, itemStyle: { borderColor: 'transparent' }, label: { show: false } }] : [])
+
+/** Every heatmap series needs a colour map. This hidden one is flat grey; a colour set on a cell still wins. */
+const flatGrey = (seriesIndex: number[]) => (seriesIndex.length ? [{ type: 'continuous', show: false, min: 0, max: 1, seriesIndex, inRange: { color: [NO_VALUE, NO_VALUE] } }] : [])
+
 export function correlationOption(m: CorrelationMatrix, vars: VariableInfo[], chart: FullChart, ctx: BuildCtx): Built {
   const style = chart.style
   const p = palette(style, ctx.dark)
@@ -515,13 +532,15 @@ export function correlationOption(m: CorrelationMatrix, vars: VariableInfo[], ch
   const names = vars.map((v) => label(v))
   const k = vars.length
   const data: any[] = []
+  const empty: any[] = []
   let undefinedPairs = 0
   for (let i = 0; i < k; i++)
     for (let j = 0; j < k; j++) {
       const r = m.r[i][j]
       if (r === null && i < j) undefinedPairs++
       // White text on the dark ends of the scale keeps strong coefficients readable.
-      data.push(r === null ? { value: [j, i, '-'], n: m.n[i][j], itemStyle: { color: NO_VALUE } } : { value: [j, i, r], n: m.n[i][j], ...(Math.abs(r) >= 0.6 ? { label: { color: '#ffffff' } } : {}) })
+      if (r === null) empty.push({ value: [j, i, 0], n: m.n[i][j], empty: true })
+      else data.push({ value: [j, i, r], n: m.n[i][j], ...(Math.abs(r) >= 0.6 ? { label: { color: '#ffffff' } } : {}) })
     }
   if (undefinedPairs) notices.push(`${undefinedPairs} pair(s) have fewer than 3 complete observations or no spread and are shown grey.`)
   const ns = m.n.flatMap((row, i) => row.filter((_, j) => j > i))
@@ -536,11 +555,11 @@ export function correlationOption(m: CorrelationMatrix, vars: VariableInfo[], ch
     textStyle: { fontFamily: p.font, fontSize: style.fontSize },
     title: header(`${m.method === 'pearson' ? 'Pearson' : 'Spearman'} correlations`, `${ctx.subtitle} · ${k} variables`, style, p),
     grid: { left: 150, right: 70, top: corrTop, height: side, width: side },
-    tooltip: { confine: true, formatter: (prm: any) => `<b>${names[prm.value[1]]}</b><br/><b>${names[prm.value[0]]}</b><br/>${m.method === 'pearson' ? 'r' : 'ρ'} = ${prm.value[2] === '-' ? 'not defined' : (prm.value[2] as number).toFixed(3)} · n = ${prm.data.n}` },
+    tooltip: { confine: true, formatter: (prm: any) => `<b>${names[prm.value[1]]}</b><br/><b>${names[prm.value[0]]}</b><br/>${m.method === 'pearson' ? 'r' : 'ρ'} = ${prm.data.empty ? 'not defined' : (prm.value[2] as number).toFixed(3)} · n = ${prm.data.n}` },
     xAxis: { type: 'category', data: names, ...axis(p, style), splitLine: { show: false }, axisLabel: { ...axis(p, style).axisLabel, rotate: 45, interval: 0, show: k <= 60, width: 120, overflow: 'truncate' } },
     yAxis: { type: 'category', data: names, inverse: true, ...axis(p, style), splitLine: { show: false }, axisLabel: { ...axis(p, style).axisLabel, interval: 0, show: k <= 60, width: 140, overflow: 'truncate' } },
-    visualMap: divergingMap(-1, 1, p, style, ['+1', '−1']),
-    series: [{ type: 'heatmap', data, label: { show: showLabels, formatter: (prm: any) => (prm.value[2] === '-' ? '—' : (prm.value[2] as number).toFixed(2)), fontSize: style.fontSize - 2, color: '#111827', rich: {} }, itemStyle: { borderColor: p.bg === 'transparent' ? 'rgba(255,255,255,0.6)' : p.bg, borderWidth: k <= 40 ? 1 : 0 } }]
+    visualMap: [divergingMap(-1, 1, p, style, ['+1', '−1']), ...flatGrey(empty.length ? [1] : [])],
+    series: [{ type: 'heatmap', data, label: { show: showLabels, formatter: (prm: any) => (prm.value[2] as number).toFixed(2), fontSize: style.fontSize - 2, color: '#111827', rich: {} }, itemStyle: { borderColor: p.bg === 'transparent' ? 'rgba(255,255,255,0.6)' : p.bg, borderWidth: k <= 40 ? 1 : 0 } }, ...emptyCells(empty)]
   }
   return { option, notices, minWidth: side + 240, height: corrTop + side + 130 }
 }
@@ -556,11 +575,12 @@ export function heatmapOption(h: HeatmapData, vars: VariableInfo[], chart: FullC
   const cols = [...(annotate ? [ctx.colorTitle ?? 'Group'] : []), ...vars.map((v) => label(v))]
   const off = annotate ? 1 : 0
   const cells: any[] = []
+  const empty: any[] = []
   let clipped = 0
   h.z.forEach((row, i) =>
     row.forEach((z, j) => {
       if (z === null) {
-        cells.push({ value: [j + off, i, '-'], itemStyle: { color: NO_VALUE } })
+        empty.push({ value: [j + off, i, 0], empty: true })
         return
       }
       if (Math.abs(z) > Z_CLIP) clipped++
@@ -588,16 +608,17 @@ export function heatmapOption(h: HeatmapData, vars: VariableInfo[], chart: FullC
       confine: true,
       formatter: (prm: any) => {
         const pidText = `<b>${h.participantIds[prm.value[1]]}</b>`
-        if (prm.seriesIndex === 1) return `${pidText}<br/>${ctx.colorTitle ?? 'Group'}: ${prm.data.cat ?? '—'}`
-        return `${pidText}<br/>${cols[prm.value[0]]}<br/>${prm.value[2] === '-' ? 'No usable value' : `value ${fmt(prm.data.raw)} · z ${prm.data.z.toFixed(2)}`}${prm.data.flagged ? '<br/>▲ QC flag (included)' : ''}`
+        if (annotate && prm.value[0] === 0) return `${pidText}<br/>${ctx.colorTitle ?? 'Group'}: ${prm.data.cat ?? '—'}`
+        return `${pidText}<br/>${cols[prm.value[0]]}<br/>${prm.data.empty ? 'No usable value' : `value ${fmt(prm.data.raw)} · z ${prm.data.z.toFixed(2)}`}${prm.data.flagged ? '<br/>▲ QC flag (included)' : ''}`
       }
     },
     xAxis: { type: 'category', data: cols, position: 'top', ...axis(p, style), splitLine: { show: false }, axisLabel: { ...axis(p, style).axisLabel, rotate: 45, interval: 0, show: cols.length <= 80, width: 120, overflow: 'truncate' } },
-    yAxis: { type: 'category', data: h.participantIds, inverse: true, ...axis(p, style), splitLine: { show: false }, axisLabel: { ...axis(p, style).axisLabel, interval: h.rows.length <= 60 ? 0 : 'auto', fontSize: style.fontSize - 2 } },
-    visualMap: divergingMap(-Z_CLIP, Z_CLIP, p, style, [`+${Z_CLIP} SD`, `−${Z_CLIP} SD`]),
+    yAxis: { type: 'category', data: h.participantIds, inverse: true, ...axis(p, style), splitLine: { show: false }, axisLabel: { ...axis(p, style).axisLabel, show: !ctx.hideParticipantIds, interval: h.rows.length <= 60 ? 0 : 'auto', fontSize: style.fontSize - 2 } },
+    visualMap: [divergingMap(-Z_CLIP, Z_CLIP, p, style, [`+${Z_CLIP} SD`, `−${Z_CLIP} SD`]), ...flatGrey([...(annotate ? [1] : []), ...(empty.length ? [annotate ? 2 : 1] : [])])],
     series: [
       { type: 'heatmap', data: cells, itemStyle: { borderColor: 'transparent' } },
       ...(annotate ? [{ type: 'heatmap', data: ann }] : []),
+      ...emptyCells(empty),
       ...legendSeries(catColors, ctx.colorTitle)
     ]
   }

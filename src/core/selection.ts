@@ -147,6 +147,11 @@ export function describeCondition(ctx: Pick<ObservationContext, 'varByKey'>, c: 
   }
 }
 
+/** Keys of the variables a filter tests. Their names and values appear wherever the filter is described. */
+export function filterVariables(g: FilterGroup): string[] {
+  return [...new Set(g.children.flatMap((ch) => (ch.type === 'cond' ? [ch.variableKey] : filterVariables(ch))))]
+}
+
 export function describeFilter(ctx: Pick<ObservationContext, 'varByKey'>, g: FilterGroup): string {
   if (g.children.length === 0) return 'All rows'
   const parts = g.children.map((ch) => (ch.type === 'cond' ? describeCondition(ctx, ch) : `(${describeFilter(ctx, ch)})`))

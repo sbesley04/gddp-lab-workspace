@@ -286,6 +286,7 @@ describe('MCP disclosure: complementary suppression helper', () => {
   const rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648)
   const int = (n: number) => Math.floor(rand() * n)
 
+  // 3000 random partitions, many checked by brute force: 1 to 3 s alone, more when the whole suite shares the processor.
   it('never leaves a hidden part with only one possible value, even to a reader who knows the rule', () => {
     let bruteForced = 0
     for (let trial = 0; trial < 3000; trial++) {
@@ -340,7 +341,7 @@ describe('MCP disclosure: complementary suppression helper', () => {
       expect(h.status.some((x) => x !== 'exact')).toBe(true)
     }
     expect(bruteForced).toBeGreaterThan(500)
-  })
+  }, 30_000)
 
   it('hides the next smallest values when the hidden ones would be pinned', () => {
     // One small part: hiding the next smallest is not enough if they could be told apart by the marker.

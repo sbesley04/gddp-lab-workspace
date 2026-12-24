@@ -11,13 +11,13 @@ interface Step {
 }
 
 const STEPS: Step[] = [
-  { anchor: 'nav', title: 'Six places to work', body: `Overview summarises the dataset and open metadata tasks. Explore is for charts and tables; Measurements for definitions and units; Data quality for QC flags and the formatting legend; Saved views for reproducible selections and Compare boards; Export for context packages. Jump with ${MOD}1–${MOD}6.` },
+  { anchor: 'nav', title: 'Seven places to work', body: `Overview summarises the dataset and open metadata tasks. Explore is for charts and tables; Measurements for definitions and units; Data quality for QC flags and the formatting legend; Saved views for reproducible selections and Compare boards; Paper for figures, legends and a Word draft; Export for context packages. Jump with ${MOD}1–${MOD}7.` },
   { anchor: 'search', title: 'Find any measure', body: `Search all measures by header, alias, unit or column letter. Press ${MOD}K anywhere.` },
   { anchor: 'pickers', page: 'explore', title: 'Choose what to look at', body: 'Pick the visit, the measure, what to compare it with or group it by, and the QC policy. Flagged observations are included and marked by default.' },
   { anchor: 'filters', page: 'explore', title: 'Narrow the cohort', body: 'Add range, value or missing/present conditions and combine them with ALL / ANY. Each condition says what happens to missing values. The count on the right always shows how many rows match.' },
   { anchor: 'toolbar', page: 'explore', title: 'Shape and analyse the chart', body: 'Axes sets log scales and fixed bounds. Style changes colours, fonts and presets. Analyse opens statistics, which are computed only when you press Compute. Download saves SVG or PNG.' },
   { anchor: 'side', page: 'explore', title: 'Numbers and context beside the chart', body: 'The Summary tab gives per-group descriptives; the Measure tab shows definitions, units, source and QC notes. Click any point or table value to inspect its source cell.' },
-  { anchor: 'save', page: 'explore', title: 'Save reproducible views', body: 'A saved view is pinned to this dataset and metadata version, with a suggested name. Arrange views side by side in Saved views → Compare.' },
+  { anchor: 'save', page: 'explore', title: 'Keep a chart, or put it in your paper', body: 'Save view pins a chart to this dataset and metadata version, so it reopens exactly as it was. Add to paper saves it too, and adds it to the Paper page as a figure with its legend, methods and results written for you.' },
   { anchor: 'context', title: 'Your context, always visible', body: 'The bar at the bottom shows the dataset version, whether data are baseline-only, how many participants are selected, the QC policy and the metadata revision. Everything works offline.' },
   { anchor: 'nav-export', title: 'Share with context', body: 'Export builds a documented package (data, dictionary, QC flags, study context and your question) with pseudonymous IDs, ready for a statistician or an AI assistant. Replay this tour from the ? button in the sidebar.' }
 ]

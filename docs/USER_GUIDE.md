@@ -59,7 +59,7 @@ Importing the same file again is recognised by its checksum, and the app offers 
 ## Getting around
 
 - **First-run tour.** A short tour (9 steps) appears the first time a dataset is open on a computer. Press → / ← to move and Esc to close. Replay it from the **?** button at the bottom of the sidebar.
-- **Shortcuts.** ⌘K / Ctrl K searches all measures. ⌘1–⌘6 / Ctrl 1–6 open Overview, Explore, Measurements, Data quality, Saved views and Export.
+- **Shortcuts.** ⌘K / Ctrl K searches all measures. ⌘1–⌘7 / Ctrl 1–7 open Overview, Explore, Measurements, Data quality, Saved views, Paper and Export.
 
 ## Explore
 
@@ -94,7 +94,7 @@ Importing the same file again is recognised by its checksum, and the app offers 
 - **History** also shows the **analysis register** (see Statistics below): how many analyses and p-values this project has computed, and the most recent ones.
 - **History** lists every step behind the chart in R syntax: source (identified by SHA-256), visits, cohort filter, QC policy with the number of observations it removed, transforms, the chart and any statistics. Each step has a fingerprint, and the chain fingerprint changes whenever anything upstream changes, including the metadata revision and the app version. Copy it, or save it as `.R`. It is a readable record, not a script guaranteed to run. Participant IDs and the source file name are never written.
 - **Download** saves the chart as SVG or PNG.
-  - **Size:** as on screen, journal single column (600 × 420), double column (1200 × 700) or slide (1600 × 900). PNG can be 1×, 2× or 4×.
+  - **Size:** as on screen, small (600 × 420), large (1200 × 700) or slide (1600 × 900), in pixels. PNG can be 1×, 2× or 4×. For a journal, use **Add to paper** instead: it sets the printed width, the text size and 600 dpi.
   - **Fingerprint footer** (on by default) adds the first 8 characters of the chain fingerprint, the dataset version, metadata revision and app version along the bottom edge. A fingerprint identifies what the chart was made from. It is not a signature: it does not prove who made it.
   - **Also save settings and log** writes `name.chart.json` (selection, chart settings, the full fingerprint) and `name.analysis-log.R` beside the image. The app writes both from the selection itself, so they always describe the chart that was saved. Each save is recorded in the project's audit log.
 - **Axes** fixes the minimum and maximum of each axis. Points outside the bounds are not drawn, and a note under the chart says how many. Statistics always use every selected observation.
@@ -130,7 +130,7 @@ When grouped by a categorical variable:
 
 **Copying results:**
 - **Table (TSV)** pastes into Excel or Word with full precision.
-- **APA summary** is a results sentence.
+- **Results text** gives the results as sentences, in the same words the Paper page uses.
 - **Methods text** is a paragraph naming every method, the software version, the dataset version and checksum, the metadata revision and the QC policy.
 
 All tests are two-sided at 95%. p-values are shown APA-style ("p = .032", "p < .001"), all in the same plain style: nothing is highlighted below .05. Results are exploratory: they are not adjusted for how many analyses you run, and they cannot show causality or treatment effects. The caveats and the methods text name the visit the observations came from.
@@ -166,7 +166,7 @@ The catalog shows each measure's display label, definition, unit, specimen, assa
 
 ## Using the keyboard
 
-- **⌘1–⌘6** (Ctrl on Windows) switch pages, and **⌘K** searches measures.
+- **⌘1–⌘7** (Ctrl on Windows) switch pages, and **⌘K** searches measures.
 - **Tab** moves between controls; the focused control has a visible ring.
 - In a data table, Tab reaches the table once. The **arrow keys**, **Home**, **End**, **Page Up** and **Page Down** then move between values, and **Enter** or **Space** opens the source inspector for the value in focus.
 - In the Measurements list, the arrow keys move between measures.
@@ -188,6 +188,31 @@ The catalog shows each measure's display label, definition, unit, specimen, assa
 - **Style all** applies one style to every chart; the palette icon on a card overrides it for that card.
 - Each chart is reproduced from its own pinned dataset and metadata versions, so a board can compare views saved at different times. A badge shows when later curation exists.
 - Boards save automatically and export as one **SVG** or **PNG**.
+- **Export → Notebook package** writes a folder for work in Python: a Jupyter notebook, one CSV per chart and one image per chart. Participant IDs are replaced by keys, and you confirm each possible identifier before anything is written.
+
+## Paper
+
+The Paper page turns charts into the figures, legends, tables and text of a manuscript. You choose what goes in; the app writes the wording from the saved views, so the numbers in the text are the numbers in the chart.
+
+1. In Explore, set up a chart. Press **Compute statistics** first if the paper should report a test.
+2. Press **Add to paper**. The view is saved and becomes the next figure, with a title and a legend.
+3. On the Paper page:
+   - Type a title for a figure to replace the suggested one, and use the arrows to change the order.
+   - Choose **One column (89 mm)** or **Two columns (183 mm)**. The preview is the printed figure: text prints at 7 pt whichever width you choose.
+   - **Join with Figure 1** makes the chart a panel (A, B, C…) of the figure above it. **Split panels** undoes it.
+   - **Edit chart** opens the chart in Explore. Change it and press **Update Figure 1**. The earlier version stays in Saved views.
+   - **Make Table 1** describes the participants behind a figure: choose the columns, the rows, and mean (SD), median [IQR] or both. It uses one visit and gives no p-values.
+4. Work through **Before you submit**.
+   - **Fix** lists what a journal or a reader would stop at: measures without a unit, labels that read like column names, figures that use older labels, units, definitions or exclusions, charts that pool repeated visits, and a Table 1 whose chart is no longer in the paper.
+   - **Decide** lists what only you can settle: flagged values that are included, small groups, possible identifiers, different selections between figures, and how many of the p-values computed in this project are reported.
+5. Press **Export paper** and name a folder. It holds:
+   - `Draft.docx`: figures, legends, Table 1, methods and results, for Word, Pages or Google Docs. The last page is the checklist; delete it before you submit.
+   - `figures/`: every figure as **PDF** (vector), **PNG** (600 dpi) and **SVG** at its printed size.
+   - `tables/`: Table 1 and the statistics behind each figure as CSV. `All tests.csv` lists every test the methods count, including checks of assumptions; use it as the supplementary table of tests.
+   - `README.md` and `manifest.json`: what each file is, with checksums and dataset versions.
+   - `data and code/`, only if you tick it: one row per participant with coded IDs, and Python code that redraws each figure. You confirm each possible identifier first. Share it only if your ethics approval allows.
+
+Gaps are written in square brackets, for example `[unit]`, so they stand out. The draft is a starting point: it describes what was computed, does not interpret it, and does not replace a statistician's review. Participant IDs and the source file name are never written.
 
 ## Export (research-context package)
 

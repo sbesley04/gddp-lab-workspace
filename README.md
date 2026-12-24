@@ -82,15 +82,17 @@ Projects are protected only by your computer's own login and disk encryption; th
 | AND/OR cohort filters with explicit missing handling; QC inclusion policy with impact counts | Working |
 | Distribution (box + all points, or histogram) and two-measure scatter; linked table; forced axis bounds; chart style editor with presets | Working |
 | Colour-by a categorical variable; display transforms (log2, log10, square root, Box-Cox, centre, z-score, rank) that never change stored data or exports | Working |
-| On-demand statistics: CIs, normality, Welch t / Mann–Whitney / ANOVA / Kruskal–Wallis with effect sizes and Holm-adjusted pairwise tests, Pearson / Spearman / Kendall, linear fit with confidence and prediction bands; copyable tables, APA summaries and methods text | Working, validated against R 4.3 |
+| On-demand statistics: CIs, normality, Welch t / Mann–Whitney / ANOVA / Kruskal–Wallis with effect sizes and Holm-adjusted pairwise tests, Pearson / Spearman / Kendall, linear fit with confidence and prediction bands; copyable tables, results and methods text | Working, validated against R 4.3 |
 | Statistical guardrails: no test, interval or fit when a participant contributes more than one visit (with a one-click fix); percent censored beside every summary; p-values shown without emphasis | Working |
 | Analysis register: every distinct analysis computed, with its p-values, recorded append-only by the main process; shown in History and exported | Working |
 | Record check: the audit log, curation history and analysis register are hash-chained; **Verify** (or `--verify-project`) reports any row changed, removed or added outside the app | Working |
 | Many measures: correlation matrix (no p-values), participant × measure heatmap, and exploratory PCA with a gap suggestion for wide panels and an optional biplot (loading vectors) | Working, validated against R |
 | Analysis log in R syntax with per-step and chain fingerprints (History panel, `analysis_log.R` in exports) | Working |
-| Chart download: SVG/PNG, journal and slide size presets, fingerprint footer, `.chart.json` and `.analysis-log.R` sidecars written by the main process | Working |
+| Paper: saved views as numbered figures with panels, legends, Table 1, methods and results text and a pre-submission checklist; exports a Word draft, figures as PDF, PNG (600 dpi) and SVG at 89 or 183 mm, and tables as CSV | Working (unreleased) |
+| Compare board to Jupyter notebook, with one CSV and one image per chart (pseudonymous keys) | Working (unreleased) |
+| Chart download: SVG/PNG, size presets, fingerprint footer, `.chart.json` and `.analysis-log.R` sidecars written by the main process | Working |
 | Saved views pinned to dataset and metadata versions and reproduced after restart; Compare whiteboard of views and notes, exportable as SVG/PNG | Working |
-| First-run tour, ⌘K search and ⌘1–⌘6 shortcuts; wide tables virtualised in both directions; table values reachable with the arrow keys | Working |
+| First-run tour, ⌘K search and ⌘1–⌘7 shortcuts; wide tables virtualised in both directions; table values reachable with the arrow keys | Working |
 | Research-context ZIP (pseudonymous keys, checksums, preview); `analysis_log.R` and `analysis_register.json` are the seventh and eighth files from 0.4.0 | Working |
 | Backup and verified restore; optional passphrase encryption | Working |
 | MCP server for AI assistants (read-only, aggregate results, every small count suppressed, extremes withheld, access log) | Working (source only, not in the installers), tested on synthetic data only |

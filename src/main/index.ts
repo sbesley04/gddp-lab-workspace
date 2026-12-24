@@ -15,6 +15,9 @@ import * as curation from './curation'
 import * as views from './views'
 import * as boards from './boards'
 import { listExports, previewContextExport, writeChartFiles, writeContextExport } from './exportService'
+import { previewBoardExport, writeBoardExport } from './boardExport'
+import { getPaper, paperFolderName, savePaper, writePaper } from './paper'
+import { PRINT_CSP, printPage, svgToPdf } from './figurePdf'
 import { BackupPassphraseError, createBackup, readBackupBytes, restoreBackup } from './backup'
 import { listRegister, recordAnalysis } from './register'
 import { verifyIntegrity } from './integrity'
@@ -274,6 +277,33 @@ const handlers: Partial<Record<ChannelName, Handler>> = {
     return writeContextExport(project, p.spec, p.options, p.metadataVersion, r.filePath, author())
   },
   'export:list': () => listExports(requireProject()),
+  'export:boardPreview': (p) => previewBoardExport(requireProject(), p.id, p.options),
+  'export:board': async (p) => {
+    const project = requireProject()
+    const preview = previewBoardExport(project, p.id, p.options)
+    if (preview.blockingQuasiIdentifiers.length) throw new Error('Confirm the quasi-identifiers listed before exporting.')
+    const r = await dialog.showSaveDialog(mainWindow!, {
+      title: 'Export board as a notebook package',
+      buttonLabel: 'Export',
+      defaultPath: preview.folderName,
+      message: 'Choose a name for the new folder that will hold the notebook, images and data.'
+    })
+    if (r.canceled || !r.filePath) return null
+    return writeBoardExport(project, p.id, p.options, p.images, r.filePath, author())
+  },
+  'paper:get': () => getPaper(requireProject()),
+  'paper:save': (p) => savePaper(requireProject(), p.draft, author()),
+  'paper:export': async (p) => {
+    const project = requireProject()
+    const r = await dialog.showSaveDialog(mainWindow!, {
+      title: 'Export paper',
+      buttonLabel: 'Export',
+      defaultPath: paperFolderName(project),
+      message: 'Choose a name for the new folder that will hold the Word draft, figures and tables.'
+    })
+    if (r.canceled || !r.filePath) return null
+    return writePaper(project, p.images, p.options, r.filePath, author(), svgToPdf)
+  },
   'export:chart': async (p) => {
     const ext = p.format === 'r' ? 'R' : p.format
     const title = p.format === 'r' ? 'Save analysis log' : `Save chart as ${ext.toUpperCase()}`
@@ -388,6 +418,10 @@ const MIME: Record<string, string> = {
 function installSecurity() {
   protocol.handle('app', async (req) => {
     const url = new URL(req.url)
+    if (url.host === 'print') {
+      const page = printPage(url.pathname.slice(1))
+      return page === null ? new Response('Not found', { status: 404 }) : new Response(page, { status: 200, headers: { 'Content-Type': MIME['.html'], 'Content-Security-Policy': PRINT_CSP, 'X-Content-Type-Options': 'nosniff' } })
+    }
     const rel = decodeURIComponent(url.pathname).replace(/^\/+/, '') || 'index.html'
     const file = normalize(join(rendererDir, rel))
     if (!file.startsWith(rendererDir + sep) || !existsSync(file)) return new Response('Not found', { status: 404 })

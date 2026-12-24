@@ -4,7 +4,33 @@ What changed in each version, newest first. [docs/STATUS.md](docs/STATUS.md) rec
 
 ## Unreleased
 
-Nothing yet.
+### Changes that affect existing projects and files
+
+- One database upgrade happens the first time a project is opened (paper draft). The app keeps a copy of the database as it was, named `workspace.sqlite.before-schema-<n>.bak`, in the project folder.
+
+### Added
+
+- **Paper** page. **Add to paper** in Explore turns a chart into a numbered figure with its legend. The page adds Table 1, methods and results text and a checklist of what to settle before submitting, and exports a Word draft, figures as PDF, PNG (600 dpi) and SVG at journal column widths, and tables as CSV, including one of every test.
+- Compare boards export to a Jupyter notebook with one CSV and one image per chart.
+
+### Changed
+
+- Explore's main button is **Add to paper**. **Export selection** is the main button in the Table view, and the Export page is where it was.
+- The statistics panel's **APA summary** is now **Results text**. It uses the wording of the Paper page, and says when Pearson's r uses log10 values. The copied table includes the Brown–Forsythe test.
+- The Explore summary rounds to the precision of the data; hover for more digits.
+- Chart download sizes are named by their pixels. They were called journal sizes but did not set a printed width.
+- Pages are ⌘1–⌘7; Export moved from ⌘6 to ⌘7.
+
+### Fixed
+
+- Values that are missing were left blank in the heatmap and correlation matrix, though the note said they were grey. They are grey now.
+- Long measure names on PCA arrows were cut off at the edge of the chart.
+- The button that closes a project was cut off at the edge of the sidebar.
+- A histogram's axis said “Participants” when some participants had several observations.
+- The 95% confidence band on a scatterplot was drawn in the wrong place when its lower bound was below zero, for example with z-scores or log2 values. The fit line and every number were right. Check any such chart you have already shared.
+- On a log axis, the mean and its interval beside a box left out zero and negative values, so they differed from the statistics panel. They are now left out of the chart there, and a note says so.
+- **Select area** selected nothing if the pointer paused during the drag.
+- On a busy computer, closing a confirmation could move keyboard focus away from a control chosen since.
 
 ## 0.4.0 (2026-12-07)
 

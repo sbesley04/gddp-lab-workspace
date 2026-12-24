@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import * as Popover from '@radix-ui/react-popover'
-import { BarChart3, BookmarkCheck, ClipboardList, Home, Search, HelpCircle, LogOut, PackageOpen, ShieldCheck, Upload, Archive, UserRound, ChevronsUpDown, Check, FileCheck2, AlertTriangle } from 'lucide-react'
+import { BarChart3, BookmarkCheck, FileText, ClipboardList, Home, Search, HelpCircle, LogOut, PackageOpen, ShieldCheck, Upload, Archive, UserRound, ChevronsUpDown, Check, FileCheck2, AlertTriangle } from 'lucide-react'
 import { call } from '../api'
 import { useStore, errorText, canLeave, navigate, type Page } from '../store'
 import { useSubmit } from '../lib/useSubmit'
@@ -14,6 +14,7 @@ export const NAV: { page: Page; label: string; icon: React.ReactNode }[] = [
   { page: 'measurements', label: 'Measurements', icon: <ClipboardList size={18} /> },
   { page: 'quality', label: 'Data quality', icon: <ShieldCheck size={18} /> },
   { page: 'views', label: 'Saved views', icon: <BookmarkCheck size={18} /> },
+  { page: 'paper', label: 'Paper', icon: <FileText size={18} /> },
   { page: 'export', label: 'Export', icon: <PackageOpen size={18} /> }
 ]
 
@@ -66,18 +67,19 @@ export function Sidebar() {
           <Upload size={15} /> Import workbook
         </button>
         <div className="project-card">
-          <div className="name" title={project.name}>
-            {project.name} {project.isDemo && <span className="badge accent">Synthetic</span>}
+          <div className="row" style={{ gap: 4 }}>
+            <div className="name" style={{ flex: 1, minWidth: 0 }} title={project.name}>
+              {project.name} {project.isDemo && <span className="badge accent">Synthetic</span>}
+            </div>
+            <button className="btn ghost sm icon" onClick={closeProject} disabled={closing} title="Close project" aria-label="Close project" data-testid="close-project">
+              <LogOut size={14} />
+            </button>
           </div>
           <div className="sub" title={project.folderName}>{project.folderName}</div>
           {project.versions.length > 0 && <VersionSwitcher />}
           <div className="row" style={{ marginTop: 8, gap: 4 }}>
             <BackupButton />
             <VerifyRecords />
-            <span className="spacer" />
-            <button className="btn ghost sm icon" onClick={closeProject} disabled={closing} title="Close project" aria-label="Close project" data-testid="close-project">
-              <LogOut size={14} />
-            </button>
           </div>
         </div>
         <div className="row" style={{ gap: 4 }}>

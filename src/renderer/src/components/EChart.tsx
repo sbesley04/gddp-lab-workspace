@@ -46,6 +46,10 @@ export const EChart = forwardRef<EChartHandle, Props>(function EChart({ option, 
   const brushAreas = useRef<unknown[]>([])
   const lastSelected = useRef<string>('')
   const restoring = useRef(false)
+  // Reporting a selection redraws the chart, which would cancel a drag in progress: a selection seen while the button is
+  // down (ECharts reports one whenever the pointer pauses) waits here until it is released.
+  const dragging = useRef(false)
+  const waiting = useRef<number[] | null>(null)
 
   const applyBrush = (on: boolean, restoreAreas: boolean) => {
     const c = chart.current
@@ -71,6 +75,10 @@ export const EChart = forwardRef<EChartHandle, Props>(function EChart({ option, 
     })
     c.on('brushSelected', (p: any) => {
       const idx: number[] = p.batch?.[0]?.selected?.flatMap((s: any) => s.dataIndex.map((i: number) => s.seriesIndex * 1e6 + i)) ?? []
+      if (dragging.current) waiting.current = idx
+      else report(idx)
+    })
+    const report = (idx: number[]) => {
       // Restoring the brush after an option update re-reports the same selection; skip it so updates cannot loop.
       const key = idx.join(',')
       const skip = restoring.current && key === lastSelected.current
@@ -78,10 +86,31 @@ export const EChart = forwardRef<EChartHandle, Props>(function EChart({ option, 
       lastSelected.current = key
       if (skip) return
       handlers.current.onBrush?.(idx)
-    })
+    }
+    const press = () => {
+      if (brushOn.current) dragging.current = true
+    }
+    let release: ReturnType<typeof setTimeout> | undefined
+    const up = () => {
+      if (!dragging.current) return
+      // After ECharts has handled the same release.
+      release = setTimeout(() => {
+        dragging.current = false
+        const idx = waiting.current
+        waiting.current = null
+        if (idx) report(idx)
+      })
+    }
+    el.addEventListener('pointerdown', press, true)
+    window.addEventListener('pointerup', up, true)
+    window.addEventListener('pointercancel', up, true)
     const ro = new ResizeObserver(() => c.resize())
     ro.observe(el)
     return () => {
+      clearTimeout(release)
+      el.removeEventListener('pointerdown', press, true)
+      window.removeEventListener('pointerup', up, true)
+      window.removeEventListener('pointercancel', up, true)
       ro.disconnect()
       c.dispose()
     }
@@ -168,6 +197,36 @@ export const EChart = forwardRef<EChartHandle, Props>(function EChart({ option, 
 
   return <div ref={host} className="chart-host" role="img" aria-label={ariaLabel} style={{ height: height ?? undefined, minWidth: minWidth || undefined }} />
 })
+
+/** Draws an option offscreen at a given size and returns the SVG; nothing on screen changes. */
+export function renderOptionSvg(option: EChartsCoreOption, width: number, height: number): string {
+  const el = document.createElement('div')
+  const c = echarts.init(el, undefined, { renderer: 'svg', width, height, ssr: false })
+  try {
+    c.setOption({ ...(option as object), animation: false }, { notMerge: true })
+    return (c as any).renderToSVGString() as string
+  } finally {
+    c.dispose()
+  }
+}
+
+/** Rasterises an SVG to a PNG data URL on a solid background. */
+export async function svgToPng(svg: string, width: number, height: number, scale: number, background: string): Promise<string> {
+  const img = new Image()
+  await new Promise<void>((res, rej) => {
+    img.onload = () => res()
+    img.onerror = () => rej(new Error('Could not rasterise the chart'))
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+  })
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.round(width * scale)
+  canvas.height = Math.round(height * scale)
+  const ctx = canvas.getContext('2d')!
+  ctx.fillStyle = background
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+  return canvas.toDataURL('image/png')
+}
 
 export function cssVar(name: string, fallback = '#000') {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback

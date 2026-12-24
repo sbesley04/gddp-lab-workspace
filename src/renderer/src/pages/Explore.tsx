@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Grid3x3, Rows3, Orbit, Palette, BarChart3, BookmarkPlus, Download, ScrollText, Copy, FlaskConical, GitCompareArrows, Layers, ScatterChart as ScatterIcon, Table2, Upload, MousePointerSquareDashed, AlertTriangle, Info, X, Columns3, Calculator, Sparkles, ChevronDown, Loader2 } from 'lucide-react'
+import { Grid3x3, Rows3, Orbit, Palette, BarChart3, BookmarkPlus, Download, ScrollText, Copy, FlaskConical, GitCompareArrows, Layers, ScatterChart as ScatterIcon, Table2, Upload, FilePlus2, MousePointerSquareDashed, AlertTriangle, Info, X, Columns3, Calculator, Sparkles, ChevronDown, Loader2 } from 'lucide-react'
 import type { VariableInfo } from '@core/types'
 import { normalizeChart } from '@core/chartStyle'
 import { SIZE_PRESETS, stampSvg, type SizePresetId } from '@core/chartStamp'
@@ -10,10 +10,12 @@ import { transformedVariable } from '@core/transforms'
 import { QUARTILE_CONVENTION, type Summary } from '@core/stats'
 import { describeFilter, countsFor, observationsFor } from '@core/selection'
 import { formatNumber } from '@core/values'
+import { decimalsFor, num } from '@core/reportFormat'
 import { call } from '../api'
 import { useStore, errorText, navigate } from '../store'
 import { useSelection, useVar, useSpec } from '../lib/selection'
 import { useProvenance } from '../lib/provenance'
+import { addToPaper, viewSpec } from '../lib/paperActions'
 import { shortFingerprint } from '@core/provenance'
 import { APP_VERSION } from '../lib/version'
 import { label, plural, qcPolicyText, rowsText, participantsIn, STATUS_TEXT, INTERP_TEXT } from '../lib/format'
@@ -73,15 +75,18 @@ export function Explore() {
             <button aria-pressed={multi} onClick={() => !multi && setChart({ type: 'correlation' })} data-testid="type-many" title="PCA, correlation matrix and heatmap over a set of measures"><Grid3x3 size={14} /> Many measures</button>
             <button aria-pressed={chart.type === 'table'} onClick={() => setChart({ type: 'table' })}><Table2 size={14} /> Table</button>
           </div>
-          <button className="btn" onClick={() => setSaveOpen(true)} data-testid="save-view" data-tour="save">
-            <BookmarkPlus size={15} /> Save view
-          </button>
-          <button className="btn primary" onClick={() => useStore.getState().setPage('export')}>
-            <Upload size={15} /> Export selection
-          </button>
+          <div className="row" data-tour="save">
+            <button className="btn" onClick={() => setSaveOpen(true)} data-testid="save-view">
+              <BookmarkPlus size={15} /> Save view
+            </button>
+            {chart.type === 'table'
+              ? <button className="btn primary" onClick={() => useStore.getState().setPage('export')}><Upload size={15} /> Export selection</button>
+              : <AddToPaper />}
+          </div>
         </div>
       </header>
       <div className="content page-fade">
+        <PaperEditNotice />
         <div className="picker-row" data-tour="pickers">
           <VisitPicker />
           {!multi && <MeasurePicker icon={<FlaskConical size={16} />} k="Measure" value={chart.measureKey} vars={numeric} onChange={(k) => setChart({ measureKey: k })} testId="measure-picker" />}
@@ -116,6 +121,46 @@ export function Explore() {
       </div>
       <SaveViewDialog open={saveOpen} onOpenChange={setSaveOpen} />
     </>
+  )
+}
+
+/** The way from a chart to a paper: saves the view and adds it as a figure, or puts it in place of the one being edited. */
+function AddToPaper() {
+  const toast = useStore((s) => s.toast)
+  const chart = useStore((s) => s.chart)
+  const edit = useStore((s) => s.paperEdit)
+  const spec = useSpec()
+  const [busy, run] = useSubmit()
+  const many = chart.type === 'pca' || chart.type === 'correlation' || chart.type === 'heatmap'
+  const ready = !!spec && (many ? (chart.variableSet ?? []).length > 1 : !!chart.measureKey && (chart.type !== 'scatter' || !!chart.compareKey))
+  const add = () =>
+    run(async () => {
+      try {
+        toast('success', await addToPaper(spec!, edit?.viewId ?? null))
+        if (!edit) return
+        await useStore.getState().useCurrentMetadata() // leave the pinned state the figure was opened in
+        useStore.setState({ paperEdit: null })
+        useStore.getState().setPage('paper')
+      } catch (e) {
+        toast('error', errorText(e))
+      }
+    })
+  return (
+    <button className="btn primary" onClick={add} disabled={!ready || busy} data-testid="add-to-paper" title="Saves this view and adds it to your paper as a figure, with its legend, methods and results">
+      <FilePlus2 size={15} /> {edit ? `Update ${edit.label}` : 'Add to paper'}
+    </button>
+  )
+}
+
+function PaperEditNotice() {
+  const edit = useStore((s) => s.paperEdit)
+  if (!edit) return null
+  return (
+    <div className="callout info" style={{ marginBottom: 12 }}>
+      <Info size={16} />
+      <p className="small" style={{ flex: 1 }}>You are editing <strong>{edit.label}</strong> of your paper. Change the chart, then press Update {edit.label}. The earlier version stays in Saved views.</p>
+      <button className="btn sm" onClick={() => useStore.setState({ paperEdit: null })}>Stop editing</button>
+    </div>
   )
 }
 
@@ -320,15 +365,16 @@ function ChartToolbar({ chartRef, name, brush, setBrush, showX, scales, minimal 
               <label className="field">
                 <span>PNG resolution</span>
                 <select value={pxScale} onChange={(e) => setPxScale(Number(e.target.value))} aria-label="PNG resolution">
-                  <option value={1}>1×</option><option value={2}>2×</option><option value={4}>4× (print)</option>
+                  <option value={1}>1×</option><option value={2}>2×</option><option value={4}>4×</option>
                 </select>
               </label>
               <label className="row" style={{ gap: 8 }}><input type="checkbox" checked={stamp} onChange={(e) => setStamp(e.target.checked)} /> Add analysis fingerprint footer</label>
               <label className="row" style={{ gap: 8 }}><input type="checkbox" checked={sidecars} onChange={(e) => setSidecars(e.target.checked)} /> Also save settings (.chart.json) and log (.analysis-log.R)</label>
+              <p className="small muted" style={{ margin: 0 }}>For a journal, use <strong>Add to paper</strong>: it sets the printed width, the text size and 600 dpi.</p>
               <div className="list">
                 <Popover.Close asChild>
                   <button className="list-item" onClick={() => save('svg')} data-testid="download-svg">
-                    <div><div className="t">SVG (vector)</div><div className="s">Best for papers and slides; edit in Illustrator or Inkscape</div></div>
+                    <div><div className="t">SVG (vector)</div><div className="s">For slides, or to edit in Illustrator or Inkscape</div></div>
                   </button>
                 </Popover.Close>
                 <Popover.Close asChild>
@@ -960,6 +1006,8 @@ function PairsSummary({ data }: { data: ReturnType<typeof scatterData> }) {
 const fmt = (n: number | null) => (n === null || n === undefined ? '—' : formatNumber(n))
 
 function SummaryCard({ groups, bare }: { groups: { label: string; s: Summary }[]; bare?: boolean }) {
+  // One number of decimals for every group, from the smallest SD, so groups can be compared. The tooltip has more digits.
+  const digits = Math.max(...groups.map((g) => decimalsFor(g.s.sd)), 0)
   return (
     <div className={bare ? '' : 'paper card'}>
       {!bare && <h3>Descriptive summary</h3>}
@@ -969,8 +1017,8 @@ function SummaryCard({ groups, bare }: { groups: { label: string; s: Summary }[]
           {groups.length > 1 && <div className="group-label" style={{ padding: '4px 0' }}>{g.label}</div>}
           <div className="kv small" data-testid="summary">
             <div className="k">n (numeric)</div><div className="num"><strong>{g.s.n}</strong></div>
-            <div className="k">Mean (SD)</div><div className="num">{fmt(g.s.mean)} ({g.s.sd === null ? 'SD n/a, n<2' : fmt(g.s.sd)})</div>
-            <div className="k">Median [Q1, Q3]</div><div className="num">{fmt(g.s.median)} [{fmt(g.s.q1)}, {fmt(g.s.q3)}]</div>
+            <div className="k">Mean (SD)</div><div className="num" title={`${fmt(g.s.mean)} (${fmt(g.s.sd)})`}>{num(g.s.mean, digits)} ({g.s.sd === null ? 'SD n/a, n<2' : num(g.s.sd, digits)})</div>
+            <div className="k">Median [Q1, Q3]</div><div className="num" title={`${fmt(g.s.median)} [${fmt(g.s.q1)}, ${fmt(g.s.q3)}]`}>{num(g.s.median, digits)} [{num(g.s.q1, digits)}, {num(g.s.q3, digits)}]</div>
             <div className="k">Min – max</div><div className="num">{fmt(g.s.min)} – {fmt(g.s.max)}</div>
             <div className="k">Not analysed</div><div>{g.s.missing} missing · {g.s.censored} censored · {g.s.nonNumeric} non-numeric</div>
           </div>
@@ -1062,7 +1110,7 @@ function SaveViewDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
         name,
         description: desc || null,
         metadataVersion: asOf ?? snapshot.metadataVersion,
-        spec: { schema: 1, selection: spec, chart, transformations: [], missingDataPolicy: 'Missing values are excluded from summaries and plots and counted separately; never imputed.' }
+        spec: viewSpec(spec!, chart)
       })
       toast('success', `Saved view “${name}”.`)
       onOpenChange(false)

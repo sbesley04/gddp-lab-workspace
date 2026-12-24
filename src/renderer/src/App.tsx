@@ -10,6 +10,7 @@ import { Explore } from './pages/Explore'
 import { Measurements } from './pages/Measurements'
 import { DataQuality } from './pages/DataQuality'
 import { SavedViews } from './pages/SavedViews'
+import { PaperPage } from './pages/PaperPage'
 import { ExportPage } from './pages/ExportPage'
 import { ImportWizard } from './components/ImportWizard'
 import { Inspector } from './components/Inspector'
@@ -56,8 +57,8 @@ export function App() {
         if (useStore.getState().snapshot) useStore.getState().setPaletteOpen(true)
       }
       if (e.key === 'Escape') useStore.getState().inspect(null)
-      // ⌘1–⌘6 / Ctrl+1–6 switch pages.
-      if ((e.metaKey || e.ctrlKey) && /^[1-6]$/.test(e.key) && useStore.getState().snapshot) {
+      // ⌘1–⌘7 / Ctrl+1–7 switch pages.
+      if ((e.metaKey || e.ctrlKey) && /^[1-7]$/.test(e.key) && useStore.getState().snapshot) {
         e.preventDefault()
         useStore.getState().setPage(NAV[Number(e.key) - 1].page)
       }
@@ -93,7 +94,7 @@ export function App() {
           ) : (
             // Keyed by page: going to another page clears a failure, and the sidebar stays usable throughout.
             <ErrorBoundary key={page} scope="page" actions={() => (page !== 'overview' ? <button className="btn" onClick={() => useStore.getState().setPage('overview')}>Go to Overview</button> : null)}>
-              {page === 'overview' ? <Overview /> : page === 'explore' ? <Explore /> : page === 'measurements' ? <Measurements /> : page === 'quality' ? <DataQuality /> : page === 'views' ? <SavedViews /> : <ExportPage />}
+              {page === 'overview' ? <Overview /> : page === 'explore' ? <Explore /> : page === 'measurements' ? <Measurements /> : page === 'quality' ? <DataQuality /> : page === 'views' ? <SavedViews /> : page === 'paper' ? <PaperPage /> : <ExportPage />}
             </ErrorBoundary>
           )}
           <ContextBar />

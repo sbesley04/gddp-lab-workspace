@@ -6,7 +6,7 @@
 
 import type { ChartConfig, DatasetSnapshot, FilterNode, SelectionSpec, VariableInfo } from './types'
 import { QC_CATEGORY_LABELS } from './types'
-import { distributionData, isSpecialGroup, scatterData, type DistributionData, type ScatterData } from './chartData'
+import { distributionData, isSpecialGroup, scatterData, type DistributionData, type DistributionGroup, type ScatterData } from './chartData'
 import {
   brownForsythe, describe, hedgesG, holm, kendall, kruskalWallis, linearFit, mannWhitney, oneWayAnova, pearson, spearman, welchAnova, welchT,
   type AnovaResult, type Correlation, type Descriptive, type HedgesG, type KruskalResult, type LinearFit, type MannWhitney, type WelchT
@@ -171,6 +171,17 @@ export interface TestEntry {
 }
 
 const df1 = (x: number) => String(+x.toPrecision(6))
+
+/**
+ * The mean and 95% CI drawn beside a box, from every value of the group as in the results text. Null when there is no
+ * interval, or when a log axis cannot show it (a value, or the lower bound, is zero or below).
+ */
+export function meanMarker(g: Pick<DistributionGroup, 'points' | 'nonPositiveHidden'>, scale: 'linear' | 'log'): { mean: number; lower: number; upper: number } | null {
+  const d = describe([...g.points, ...g.nonPositiveHidden].map((p) => p.value))
+  if (d.mean === null || !d.meanCi) return null
+  if (scale === 'log' && (g.nonPositiveHidden.length > 0 || d.meanCi.lower <= 0)) return null
+  return { mean: d.mean, lower: d.meanCi.lower, upper: d.meanCi.upper }
+}
 
 export function distributionTests(a: DistributionAnalysis): TestEntry[] {
   if (a.blocked) return []

@@ -20,8 +20,8 @@ All of this uses synthetic data only and needs no study file.
 | --- | --- | --- |
 | 1 | `npm install` | Completes |
 | 2 | `npm run typecheck` | No output |
-| 3 | `npm test` | 287 tests pass |
-| 4 | `npm run e2e` | 19 tests pass |
+| 3 | `npm test` | 358 tests pass |
+| 4 | `npm run e2e` | 21 tests pass |
 | 5 | `npm run reference:check` (needs R 4.3.2 with jsonlite 2.0.0 and car 3.1.3) | "R reproduces all three reference files." |
 | 6 | Packaged app with `--self-test <folder>` | Exit code 0 and `bari-self-test.json` with every step `ok` |
 
@@ -72,6 +72,8 @@ Not validated because not built: paired tests, repeated-measures models, covaria
 | Backup and restore do not change observations | `tests/workflow.test.ts`, the packaged self-test |
 | The MCP server returns no identifier, no count below the cell size, and no extremes | `tests/mcp.test.ts` |
 | Two imports are compared by participant, visit and header, with missing never equal to zero | `tests/versionDiff.test.ts`, `e2e/versions.spec.ts` |
+| Legends, results text and Table 1 state the numbers the statistics panel and summaries hold | `tests/paper.test.ts`, `tests/paperExport.test.ts` |
+| A paper export carries no participant identifier, and participant-level data only on request | `tests/paperExport.test.ts`, `e2e/paper.spec.ts` |
 | A data dictionary never sets a unit and never replaces a curator's value | `tests/redcap.test.ts`, `e2e/redcap.spec.ts` |
 | Every control has a name and is reachable with the keyboard | `e2e/accessibility.spec.ts` |
 | `--self-test` and `--verify-project` work while the app is open | `e2e/standalone.spec.ts` |

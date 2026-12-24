@@ -196,6 +196,14 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .project-card { border-radius: 14px; padding: 10px 12px; background: var(--sunken); border: 1px solid var(--hairline); }
 .project-card .name { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-card .sub { color: var(--text-3); font-size: 12px; }
+/* The smallest window is 680 px high: everything in the sidebar must still fit. */
+@media (max-height: 760px) {
+  .brand { padding-bottom: 8px; }
+  .nav { gap: 1px; }
+  .nav button { padding-top: 6px; padding-bottom: 6px; }
+  .sidebar-foot { gap: 6px; }
+  .project-card { padding: 6px 12px; }
+}
 
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-radius: var(--r-xl); overflow: hidden; }
 .topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 14px 18px 10px; min-height: 64px; }
@@ -470,6 +478,7 @@ pre.preview { margin: 0; padding: 12px 14px; font-family: var(--mono); font-size
 .side-tabs button { flex: 1; justify-content: center; }
 .side-panel-body { flex: 1; overflow: auto; padding: 10px 16px 14px; }
 @media (max-width: 1180px) {
+  .topbar .seg svg { display: none; }
   .explore-grid { grid-template-columns: minmax(0, 1fr); }
   .side-panel { min-height: 0; }
   .side-panel-inner { position: static; }
@@ -491,3 +500,24 @@ table.data td.cell { overflow: hidden; text-overflow: ellipsis; }
 .link-button:hover { color: var(--accent); }
 /* A table value that opens the inspector: looks like the cell text, reachable with Tab. */
 .cell-btn { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; cursor: pointer; text-align: inherit; width: 100%; display: inline-flex; align-items: center; justify-content: flex-end; }
+
+/* ---------- paper page ---------- */
+.paper-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px; align-items: start; }
+.paper-grid > .stack { gap: 14px; min-width: 0; }
+.paper-head { display: flex; gap: 12px; flex-wrap: wrap; }
+.paper-checks { position: sticky; top: 0; max-height: calc(100vh - 150px); overflow: auto; }
+/* One column: the checklist scrolls away with the page. Pinned, it would cover the figures and their buttons. */
+@media (max-width: 1180px) {
+  .paper-grid { grid-template-columns: minmax(0, 1fr); }
+  .paper-checks { order: -1; position: static; max-height: 260px; }
+}
+.paper-checks h4 { margin: 14px 0 6px; font-size: 13px; }
+.checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; font-size: 13px; }
+.checks li { border-top: 1px solid var(--hairline); padding-top: 10px; }
+.checks p { margin: 2px 0 6px; color: var(--text-2); }
+/* The figure is shown on white at its printed size, whatever the app theme: this is what the reader gets. */
+.figure-sheet { background: #ffffff; color: #111111; border: 1px solid var(--hairline); border-radius: 10px; padding: 14px; min-height: 120px; display: flex; align-items: center; justify-content: center; overflow: auto; }
+.figure-sheet img { max-width: 100%; height: auto; display: block; }
+.figure-legend { margin: 10px 0 12px; line-height: 1.55; }
+.figure-warn { display: flex; gap: 6px; align-items: flex-start; margin: 8px 0 0; color: var(--warn); }
+.figure-warn svg { flex: none; margin-top: 3px; }

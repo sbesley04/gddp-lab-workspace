@@ -503,10 +503,14 @@ table.data td.cell { overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- paper page ---------- */
 .paper-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px; align-items: start; }
-@media (max-width: 1180px) { .paper-grid { grid-template-columns: minmax(0, 1fr); } .paper-checks { order: -1; } }
 .paper-grid > .stack { gap: 14px; min-width: 0; }
 .paper-head { display: flex; gap: 12px; flex-wrap: wrap; }
 .paper-checks { position: sticky; top: 0; max-height: calc(100vh - 150px); overflow: auto; }
+/* One column: the checklist scrolls away with the page. Pinned, it would cover the figures and their buttons. */
+@media (max-width: 1180px) {
+  .paper-grid { grid-template-columns: minmax(0, 1fr); }
+  .paper-checks { order: -1; position: static; max-height: 260px; }
+}
 .paper-checks h4 { margin: 14px 0 6px; font-size: 13px; }
 .checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; font-size: 13px; }
 .checks li { border-top: 1px solid var(--hairline); padding-top: 10px; }

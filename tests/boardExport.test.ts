@@ -3,7 +3,7 @@
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { join } from 'node:path'
+import { join, posix } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Project } from '../src/main/project'
@@ -79,7 +79,8 @@ describe('writeBoardExport', () => {
     const dest = join(out, 'export-1')
     const r = writeBoardExport(project, boardId, opts, images, dest, 'Test RA')
     expect(r).toEqual({ folderName: 'export-1', files: 10, charts: 2, skipped: 1 })
-    const list = (d: string): string[] => readdirSync(join(dest, d), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? list(join(d, e.name)) : [join(d, e.name)]))
+    // With "/" on Windows too, as the manifest writes them.
+    const list = (d: string): string[] => readdirSync(join(dest, d), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? list(posix.join(d, e.name)) : [posix.join(d, e.name)]))
     expect(list('').sort()).toEqual([
       'README.md', 'board.png', 'charts/01-il6-by-sex.png', 'charts/01-il6-by-sex.py', 'charts/02-il6-and-tnf.png', 'charts/02-il6-and-tnf.py',
       'cytokines-baseline.ipynb', 'data/01-il6-by-sex.csv', 'data/02-il6-and-tnf.csv', 'manifest.json'

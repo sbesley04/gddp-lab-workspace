@@ -408,7 +408,7 @@ function ExportDialog({ draft, views, fixes, quasi, onClose }: { draft: PaperDra
         const d = await drawFor(f, views, draft.look)
         if ('svg' in d) images.push({ figureId: f.id, svg: d.svg, png: await d.png() })
       }
-      if (!images.length) throw new Error('None of the figures can be drawn yet. See the list on the right.')
+      if (!images.length) throw new Error('None of the figures can be drawn yet. See “Before you submit”.')
       setBusy('Writing files…')
       const r = await call<{ folderName: string; files: number; figures: number } | null>('paper:export', { options: { includeData, keyMode: 'project_pseudonym', confirmedQuasiIdentifiers: includeData ? confirmed : [] }, images })
       if (!r) return

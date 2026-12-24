@@ -300,6 +300,15 @@ A separate review of the code, before release, found ten more. Three were on scr
 
 The area-selection test also failed now and then on 0.4.0. The cause was a fault in the app: a pause of about 0.15 s during a drag redrew the chart and ended the drag. `e2e/brush.spec.ts` now pauses on purpose.
 
+The first run on GitHub (2026-12-24) found two more, which the tests here had missed because they used a large window and an idle computer:
+
+| Fault | Check |
+| --- | --- |
+| In a window under 1180 px wide, the Paper page's checklist stayed pinned and covered buttons such as **Make Table 1** | `e2e/paper.spec.ts` runs that part in the smallest window |
+| After a confirmation closed, focus went back to where it had been even if the user had moved it since (also in 0.4.0) | `e2e/guards.spec.ts` delays that step on purpose |
+
+The same run failed on Windows because two tests compared folder paths written with `/` to paths written with `\`. The exported files were right.
+
 Not done: journal-specific templates, TIFF or EPS files, reference management, free placement of panels, editing the generated text in the app (edit it in Word), and a legend that explains significance marks (none are drawn).
 
 ## Remaining work

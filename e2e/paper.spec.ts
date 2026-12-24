@@ -46,6 +46,14 @@ test('a chart becomes a figure, and the paper exports as Word, PDF, PNG and tabl
   await expect(page.getByTestId('paper-checks')).toBeVisible()
   await shot('two-figures')
 
+  // In the smallest window the page is one column, and the checklist must not lie over the figures' buttons
+  const size = await app.evaluate(({ BrowserWindow }) => {
+    const w = BrowserWindow.getAllWindows()[0]
+    const before = w.getSize()
+    w.setSize(...(w.getMinimumSize() as [number, number]))
+    return before as [number, number]
+  })
+  await shot('small')
   // Joined into one figure with panels A and B
   await page.getByRole('button', { name: 'Join with Figure 1' }).click()
   await expect(page.getByTestId('paper-figure')).toHaveCount(1)
@@ -62,6 +70,7 @@ test('a chart becomes a figure, and the paper exports as Word, PDF, PNG and tabl
   await shot('joined')
   await page.getByTestId('paper-table').scrollIntoViewIfNeeded()
   await shot('table')
+  await app.evaluate(({ BrowserWindow }, s) => BrowserWindow.getAllWindows()[0].setSize(...s), size)
 
   // Editing a chart from the paper replaces it there
   await page.getByRole('button', { name: 'Edit chart A' }).click()

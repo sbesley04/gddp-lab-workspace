@@ -11,10 +11,13 @@ const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select
 /**
  * After an answer, focus goes back to what had it before the dialog opened. If that element is gone (the answer
  * removed it, e.g. a deleted card), focus goes to the first control of the topmost dialog still open, so it never
- * falls to the page body behind a modal. Nothing is moved while another confirm request is about to show.
+ * falls to the page body behind a modal. Nothing is moved while another confirm request is about to show, or when the
+ * user has already moved focus themselves: this runs a moment after the dialog closes, later still on a busy computer.
  */
 function restoreFocus(target: Element | null) {
   if (confirmQueue.getState().queue.length > 0) return
+  const now = document.activeElement
+  if (now && now !== document.body && !now.matches('[role="dialog"], [role="alertdialog"]')) return
   if (target instanceof HTMLElement && target.isConnected && target !== document.body && !target.closest('[inert]')) {
     target.focus()
     if (document.activeElement === target) return

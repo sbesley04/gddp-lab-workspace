@@ -30,6 +30,7 @@ What changed in each version, newest first. [docs/STATUS.md](docs/STATUS.md) rec
 - The 95% confidence band on a scatterplot was drawn in the wrong place when its lower bound was below zero, for example with z-scores or log2 values. The fit line and every number were right. Check any such chart you have already shared.
 - On a log axis, the mean and its interval beside a box left out zero and negative values, so they differed from the statistics panel. They are now left out of the chart there, and a note says so.
 - **Select area** selected nothing if the pointer paused during the drag.
+- On a busy computer, closing a confirmation could move keyboard focus away from a control chosen since.
 
 ## 0.4.0 (2026-12-07)
 

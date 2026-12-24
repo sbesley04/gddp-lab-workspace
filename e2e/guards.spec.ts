@@ -113,6 +113,19 @@ test('confirm dialog, double submit, filter validation, unsaved metadata and boa
   await expect(discard).toBeVisible()
   await page.getByRole('button', { name: 'Keep editing' }).click()
   await expect(unit).toHaveValue('draft unit')
+  // Focus goes back to where it was a moment after the dialog closes. When that comes late, as on a busy computer, it
+  // must not pull focus from where the user has moved it since.
+  await page.evaluate(() => {
+    const now = window.setTimeout
+    window.setTimeout = ((f: TimerHandler, t = 0, ...a: unknown[]) => now(f, t < 10 ? t + 400 : t, ...a)) as typeof window.setTimeout
+  })
+  await nav(page, 'Overview').click()
+  await expect(discard).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(discard).toHaveCount(0)
+  await page.getByRole('listbox', { name: 'Measures' }).focus()
+  await page.waitForTimeout(700)
+  await expect(page.getByRole('listbox', { name: 'Measures' })).toBeFocused()
   await nav(page, 'Overview').click()
   await page.getByRole('button', { name: 'Discard changes' }).click()
   await expect(page.getByText('Outstanding metadata tasks')).toBeVisible()

@@ -1,7 +1,7 @@
 // The paper in the main process: the draft is stored, the folder is complete, and nothing is written when it should not be.
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { join } from 'node:path'
+import { join, posix } from 'node:path'
 import { tmpdir } from 'node:os'
 import { strFromU8, unzipSync } from 'fflate'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -34,7 +34,8 @@ const image = (figureId: string, width: 'single' | 'double', panels: number): Pa
   const svg = composeFigure(l, l.panels.map((p) => `<svg xmlns="http://www.w3.org/2000/svg" width="${p.w}" height="${p.h}"><text x="1" y="9">x</text></svg>`))
   return { figureId, svg, png: 'data:image/png;base64,' + Buffer.from(solidPng(Math.round(l.widthPx), Math.round(l.heightPx))).toString('base64') }
 }
-const list = (d: string, sub = ''): string[] => readdirSync(join(d, sub), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? list(d, join(sub, e.name)) : [join(sub, e.name)])).sort()
+/** Files below a folder, with "/" on Windows too, as the manifest writes them. */
+const list = (d: string, sub = ''): string[] => readdirSync(join(d, sub), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? list(d, posix.join(sub, e.name)) : [posix.join(sub, e.name)])).sort()
 
 beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), 'bari-paper-'))

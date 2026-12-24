@@ -3,17 +3,13 @@ import * as Popover from '@radix-ui/react-popover'
 import { ArrowLeft, Download, GripHorizontal, LayoutGrid, Maximize2, Minus, Plus, StickyNote, Trash2, X, Loader2, Check, Pin, NotebookPen } from 'lucide-react'
 import type { ChartStyle, DatasetSnapshot, SavedViewSpec } from '@core/types'
 import { normalizeChart } from '@core/chartStyle'
-import { computeSelection, describeFilter, getObservation } from '@core/selection'
-import { distributionData, scatterData } from '@core/chartData'
-import { transformedVariable } from '@core/transforms'
-import { pcaPlot } from '@core/pca'
+import { getObservation } from '@core/selection'
 import { displayValue } from '@core/values'
 import { call } from '../api'
 import { useStore, errorText } from '../store'
-import { label, qcPolicyText } from '../lib/format'
+import { label } from '../lib/format'
+import { drawView, loadSnapshot } from './drawView'
 import { EChart, renderOptionSvg, svgToPng, type EChartHandle } from './EChart'
-import { correlationOption, distributionOption, heatmapOption, histogramOption, pcaOption, scatterOption } from './chartOptions'
-import { correlationFromSelection, heatmapData } from '@core/matrix'
 import { StyleEditor } from './ChartControls'
 import { BoardExportDialog, type BoardExportOptions } from './BoardExportDialog'
 import { useScheme } from '../pages/Explore'
@@ -51,19 +47,6 @@ export interface ViewRecord {
   metadataVersion: number
   spec: SavedViewSpec
   metadataChangedSince: number
-}
-
-// Snapshots pinned to (dataset version, metadata version) never change, so they can be cached.
-const snapshotCache = new Map<string, Promise<DatasetSnapshot>>()
-function loadSnapshot(versionId: string, asOf: number) {
-  const k = `${versionId}@${asOf}`
-  let p = snapshotCache.get(k)
-  if (!p) {
-    p = call<DatasetSnapshot>('data:snapshot', { datasetVersionId: versionId, asOf })
-    p.catch(() => snapshotCache.delete(k))
-    snapshotCache.set(k, p)
-  }
-  return p
 }
 
 const HEADER = 38
@@ -365,41 +348,7 @@ const ViewChart = forwardRef<CardHandle, { view: ViewRecord; style: ChartStyle |
   const make = useCallback((dark: boolean, forExport: boolean) => {
     if (!snap) return null
     const chart = forExport ? { ...shown, style: { ...shown.style, background: shown.style.background === 'black' ? ('black' as const) : ('white' as const) } } : shown
-    const ctxExtra = { hideParticipantIds: forExport }
-    const sel = computeSelection(snap, view.spec.selection)
-    const byKey = new Map(snap.variables.map((v) => [v.key, v]))
-    const m = chart.measureKey ? byKey.get(chart.measureKey) : undefined
-    const f = describeFilter(sel.ctx, view.spec.selection.filter)
-    const subtitle = `n = ${sel.participantIds.length} · ${f === 'All rows' ? 'no cohort filter' : f} · QC: ${qcPolicyText(view.spec.selection.qc.exclude)}`
-    if (chart.type === 'distribution' && m) {
-      const g = chart.groupKey ? byKey.get(chart.groupKey) ?? null : null
-      const cv = chart.colorKey ? byKey.get(chart.colorKey) ?? null : null
-      const hist = chart.distStyle === 'histogram'
-      const data = distributionData(sel, m.index, g?.index ?? null, hist ? 'linear' : chart.yScale, { transform: chart.transformMeasure, colorVar: hist ? null : cv?.index ?? null })
-      return { kind: 'chart' as const, ...(hist ? histogramOption : distributionOption)(data, transformedVariable(m, chart.transformMeasure), g, chart, { dark, highlight: new Set(), subtitle, colorTitle: cv ? label(cv) : null, ...ctxExtra }) }
-    }
-    if (chart.type === 'correlation' || chart.type === 'heatmap') {
-      const vs = (chart.variableSet ?? []).map((k) => byKey.get(k)).filter((v): v is NonNullable<typeof v> => !!v)
-      if (vs.length < (chart.type === 'correlation' ? 2 : 1)) return { kind: 'note' as const, text: 'Not enough variables in this view.' }
-      if (chart.type === 'correlation') return { kind: 'chart' as const, ...correlationOption(correlationFromSelection(sel, vs, chart.corrMethod), vs, chart, { dark, highlight: new Set(), subtitle, ...ctxExtra }) }
-      const cv = chart.colorKey ? byKey.get(chart.colorKey) ?? null : null
-      return { kind: 'chart' as const, ...heatmapOption(heatmapData(sel, vs, cv?.index ?? null), vs, chart, { dark, highlight: new Set(), subtitle, colorTitle: cv ? label(cv) : null, ...ctxExtra }) }
-    }
-    if (chart.type === 'pca') {
-      const vs = (chart.variableSet ?? []).map((k) => byKey.get(k)).filter((v): v is NonNullable<typeof v> => !!v)
-      const cv = chart.colorKey ? byKey.get(chart.colorKey) ?? null : null
-      const plot = pcaPlot(sel, vs, cv?.index ?? null)
-      if (!plot.result) return { kind: 'note' as const, text: plot.error ?? 'No PCA result.' }
-      return { kind: 'chart' as const, ...pcaOption(plot, 0, 1, chart, { dark, highlight: new Set(), subtitle, colorTitle: cv ? label(cv) : null, ...ctxExtra }) }
-    }
-    const x = chart.compareKey ? byKey.get(chart.compareKey) : undefined
-    if (chart.type === 'scatter' && m && x) {
-      const cv = chart.colorKey ? byKey.get(chart.colorKey) ?? null : null
-      const data = scatterData(sel, x.index, m.index, chart.xScale, chart.yScale, { transformX: chart.transformCompare, transformY: chart.transformMeasure, colorVar: cv?.index ?? null })
-      return { kind: 'chart' as const, ...scatterOption(data, transformedVariable(x, chart.transformCompare), transformedVariable(m, chart.transformMeasure), chart, { dark, highlight: new Set(), subtitle, colorTitle: cv ? label(cv) : null, ...ctxExtra }) }
-    }
-    const cols = (chart.tableColumns.length ? chart.tableColumns : [chart.measureKey, chart.compareKey, chart.groupKey]).filter((k): k is string => !!k).map((k) => byKey.get(k)).filter((v): v is NonNullable<typeof v> => !!v)
-    return { kind: 'table' as const, sel, cols }
+    return drawView(snap, view.spec.selection, chart, { dark, hideParticipantIds: forExport })
   }, [snap, view, shown])
   const built = useMemo(() => make(dark, false), [make, dark])
   useImperativeHandle(ref, () => ({

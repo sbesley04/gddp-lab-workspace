@@ -4,9 +4,9 @@ export const STAMP_HEIGHT = 22
 
 export const SIZE_PRESETS = [
   { id: 'shown', label: 'As shown on screen', width: null, height: null },
-  { id: 'single', label: 'Journal single column (600 × 420)', width: 600, height: 420 },
-  { id: 'double', label: 'Journal double column (1200 × 700)', width: 1200, height: 700 },
-  { id: 'slide', label: 'Slide 16:9 (1600 × 900)', width: 1600, height: 900 }
+  { id: 'single', label: 'Small (600 × 420 px)', width: 600, height: 420 },
+  { id: 'double', label: 'Large (1200 × 700 px)', width: 1200, height: 700 },
+  { id: 'slide', label: 'Slide 16:9 (1600 × 900 px)', width: 1600, height: 900 }
 ] as const
 export type SizePresetId = (typeof SIZE_PRESETS)[number]['id']
 

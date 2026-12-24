@@ -126,6 +126,10 @@ test('correlation matrix, heatmap and histogram share settings and record themse
   await expect(page.getByText('heat <- scale(', { exact: false })).toBeVisible()
   await page.keyboard.press('Escape')
   await page.screenshot({ path: join(shots, 'heatmap.png') })
+  // Missing values are drawn, in grey, and as many as the note says: a blank cell would read as a value near zero.
+  const stated = parseInt(await page.getByTestId('heat-result').getByText(/cell\(s\) have no usable value/).innerText(), 10)
+  expect(stated).toBeGreaterThan(0)
+  await expect(page.getByTestId('heat-result').locator('svg path[fill="rgb(201,206,216)"]')).toHaveCount(stated)
 
   await page.getByTestId('type-pca').click()
   await expect(page.getByTestId('compute-pca')).toBeEnabled()

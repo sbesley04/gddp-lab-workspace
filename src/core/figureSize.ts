@@ -89,7 +89,7 @@ export function composeFigure(layout: FigureLayout, svgs: string[]): string {
     if (!(w > 0) || !(h > 0)) throw new Error('A panel has no size.')
     const inner = namespaceSvg(svg.slice(open.index + open[0].length).replace(/<\/svg>\s*$/, ''), `f${i}-`)
     const scale = Math.min(p.w / w, p.h / h)
-    const letter = p.letter ? `<text x="${r2(p.x)}" y="${r2(p.y - mmToPx(LETTER_MM) + 14)}" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#000000">${p.letter}</text>` : ''
+    const letter = p.letter ? `<text x="${r2(p.x + 2)}" y="${r2(p.y - mmToPx(LETTER_MM) + 14)}" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#000000">${p.letter}</text>` : ''
     return `${letter}<g transform="translate(${r2(p.x)} ${r2(p.y)}) scale(${Math.round(scale * 1e5) / 1e5})">${inner}</g>`
   })
   return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" width="${r2(layout.widthMm)}mm" height="${r2(layout.heightMm)}mm" viewBox="0 0 ${r2(layout.widthPx)} ${r2(layout.heightPx)}"><rect width="100%" height="100%" fill="#ffffff"/>${parts.join('')}</svg>`

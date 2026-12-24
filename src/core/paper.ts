@@ -210,6 +210,8 @@ export function buildPaper(input: PaperInput): PaperText {
   const needsUnit = all.filter((v) => quantities.has(v.key))
   const noUnit = needsUnit.filter((v) => !v.meta.unit.value)
   if (noUnit.length) fix('units', `${countOf(noUnit.length, 'measure has', 'measures have')} no unit`, `${names(noUnit)}. Axis titles read “unit unknown” until it is entered.`, { kind: 'measurements' })
+  const rawNames = all.filter((v) => /_|\.\w/.test(label(v)))
+  if (rawNames.length) fix('labels', `${countOf(rawNames.length, 'label reads', 'labels read')} like a column name`, `${names(rawNames)}. Enter a display label, such as “Sex”, and it is used in every figure, legend and table.`, { kind: 'measurements' })
   const tentative = needsUnit.filter((v) => v.meta.unit.value && v.meta.unit.status !== 'confirmed')
   if (tentative.length) review('tentative', `${countOf(tentative.length, 'unit is', 'units are')} not confirmed`, `${names(tentative)}. Confirm each against the assay or questionnaire.`, { kind: 'measurements' })
   const noDefinition = all.filter((v) => !v.meta.definition.value)

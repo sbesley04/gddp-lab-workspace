@@ -72,6 +72,12 @@ export const EChart = forwardRef<EChartHandle, Props>(function EChart({ option, 
     c.on('click', (p: any) => handlers.current.onPointClick?.(p.data))
     c.on('brush', (p: any) => {
       if (brushOn.current && Array.isArray(p.areas)) brushAreas.current = p.areas
+      // The area has changed since the selection that is waiting: ECharts reports the new one shortly.
+      waiting.current = null
+    })
+    c.on('brushEnd', (p: any) => {
+      // The rectangle as released can be a last movement ahead of the one the points were taken from: use what is drawn.
+      if (brushOn.current && Array.isArray(p.areas) && JSON.stringify(p.areas) !== JSON.stringify(brushAreas.current)) c.dispatchAction({ type: 'brush', areas: p.areas })
     })
     c.on('brushSelected', (p: any) => {
       const idx: number[] = p.batch?.[0]?.selected?.flatMap((s: any) => s.dataIndex.map((i: number) => s.seriesIndex * 1e6 + i)) ?? []

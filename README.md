@@ -64,7 +64,7 @@ Projects are protected only by your computer's own login and disk encryption; th
 
 ## Versions
 
-- **Installers: 0.4.0** (2026-12-07): the analysis log with fingerprints, chart downloads with sidecars, covariates and colour-by, display transforms, histograms, correlation matrix, heatmap and PCA, statistical guardrails (independence guard, censoring visibility, analysis register, neutral p-values), the record hash chain with its verify command, encrypted backups, a comparison of dataset versions, REDCap data dictionary import, and a single Mac installer for all Macs. [CHANGELOG.md](CHANGELOG.md) lists every change.
+- **Installers: 0.5.0** (2026-12-24): the Paper page (figures with legends, Table 1, methods and results text, a checklist and a Word draft), Compare boards as Jupyter notebooks, and fixes, one of them to the confidence band on scatterplots. It includes everything in 0.4.0. [CHANGELOG.md](CHANGELOG.md) lists every change.
 - **MCP server:** in the source only, not in the installers. [docs/MCP.md](docs/MCP.md) says how to build and connect it.
 - [docs/STRATEGY.md](docs/STRATEGY.md) records what is done and what is next.
 
@@ -88,8 +88,8 @@ Projects are protected only by your computer's own login and disk encryption; th
 | Record check: the audit log, curation history and analysis register are hash-chained; **Verify** (or `--verify-project`) reports any row changed, removed or added outside the app | Working |
 | Many measures: correlation matrix (no p-values), participant × measure heatmap, and exploratory PCA with a gap suggestion for wide panels and an optional biplot (loading vectors) | Working, validated against R |
 | Analysis log in R syntax with per-step and chain fingerprints (History panel, `analysis_log.R` in exports) | Working |
-| Paper: saved views as numbered figures with panels, legends, Table 1, methods and results text and a pre-submission checklist; exports a Word draft, figures as PDF, PNG (600 dpi) and SVG at 89 or 183 mm, and tables as CSV | Working (unreleased) |
-| Compare board to Jupyter notebook, with one CSV and one image per chart (pseudonymous keys) | Working (unreleased) |
+| Paper: saved views as numbered figures with panels, legends, Table 1, methods and results text and a pre-submission checklist; exports a Word draft, figures as PDF, PNG (600 dpi) and SVG at 89 or 183 mm, and tables as CSV | Working |
+| Compare board to Jupyter notebook, with one CSV and one image per chart (pseudonymous keys) | Working |
 | Chart download: SVG/PNG, size presets, fingerprint footer, `.chart.json` and `.analysis-log.R` sidecars written by the main process | Working |
 | Saved views pinned to dataset and metadata versions and reproduced after restart; Compare whiteboard of views and notes, exportable as SVG/PNG | Working |
 | First-run tour, ⌘K search and ⌘1–⌘7 shortcuts; wide tables virtualised in both directions; table values reachable with the arrow keys | Working |

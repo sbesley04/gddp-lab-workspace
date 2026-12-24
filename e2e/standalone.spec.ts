@@ -3,7 +3,7 @@
 // folder never became ready and hung until killed.
 import { test, expect } from '@playwright/test'
 import { execFile } from 'node:child_process'
-import { mkdtempSync, existsSync, readdirSync } from 'node:fs'
+import { mkdtempSync, existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import electronPath from 'electron'
@@ -45,7 +45,9 @@ test('the record check and the self-test run while the app is open', async () =>
   const selfTest = await run(['--self-test', out], shared)
   expect(selfTest.timedOut).toBe(false)
   expect(selfTest.code).toBe(0)
-  expect(existsSync(join(out, 'bari-self-test.json'))).toBe(true)
+  const selfReport = JSON.parse(readFileSync(join(out, 'bari-self-test.json'), 'utf8'))
+  expect(selfReport.ok).toBe(true)
+  expect(selfReport.steps.map((s: { step: string }) => s.step)).toEqual(expect.arrayContaining(['paper exports as Word, PDF, images and tables', 'user interface loads']))
 
   // The app that was open is untouched and still working.
   await page.getByRole('button', { name: 'Explore data' }).first().click()

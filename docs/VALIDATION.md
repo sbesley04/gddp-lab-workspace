@@ -1,6 +1,6 @@
 # Validation summary
 
-Written 2026-11-19 for the source that became 0.4.0. This document brings together the evidence that the app does what it says, so that a statistician, a data manager or an institutional reviewer can check it without reading the code. It is a summary of tests that exist, with instructions to re-run them. It is **not** a regulatory validation, and no approval is claimed.
+Written 2026-11-19 for the source that became 0.4.0, and updated for 0.5.0. This document brings together the evidence that the app does what it says, so that a statistician, a data manager or an institutional reviewer can check it without reading the code. It is a summary of tests that exist, with instructions to re-run them. It is **not** a regulatory validation, and no approval is claimed.
 
 ## What "validated" means here
 
@@ -10,7 +10,7 @@ Written 2026-11-19 for the source that became 0.4.0. This document brings togeth
 | One answer everywhere | Tests assert that the table, chart, summary and export contain the same rows | |
 | Records cannot be altered unnoticed | Tests edit a project with another tool in seven ways; each fails verification | Detection, not prevention; see [THREAT_MODEL.md](THREAT_MODEL.md) |
 | Nothing leaves the computer | The UI tests assert that no network request was attempted | The test machine itself was online |
-| An installed build works | `--self-test` on the packaged app, run in CI on macOS and Windows | Run by hand on the 0.4.0 installers (see STATUS) |
+| An installed build works | `--self-test` on the packaged app, run in CI on macOS and Windows | 12 steps on synthetic data, from import to an exported paper. It starts the app but does not click through the pages |
 
 ## Re-running the evidence
 
@@ -81,7 +81,7 @@ Not validated because not built: paired tests, repeated-measures models, covaria
 
 ## Known gaps in the evidence
 
-- `npm run test:reference` (the real-workbook check, counts only) was last run before the 2026-11-19 work. The packaged self-test passes in CI on macOS and Windows for the current source, and was run by hand on a macOS build; installers were not built.
+- `npm run test:reference` (the real-workbook check, counts only) was last run before the 2026-11-19 work. The packaged self-test passes in CI on macOS and Windows for the 0.5.0 installers, and was run by hand on the macOS one.
 - The Windows install wizard has not been run by hand.
 - The largest dataset tested is synthetic: 4,800 rows by 300 columns (`tests/performance.test.ts`). Calculations are fast at that size; importing takes about 8 seconds and opening the dataset about 3. Drawing at that size is not tested, and all computation runs in the window's own thread.
 - The whole-window error boundary is untested.

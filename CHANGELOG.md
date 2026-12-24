@@ -4,9 +4,16 @@ What changed in each version, newest first. [docs/STATUS.md](docs/STATUS.md) rec
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.5.0 (2026-12-24)
+
+From a chart to a manuscript draft. If you have shared a scatterplot with a 95% confidence band from an earlier version, read the first entry about it under **Fixed**. The MCP server is still not in the installers.
+
 ### Changes that affect existing projects and files
 
-- One database upgrade happens the first time a project is opened (paper draft). The app keeps a copy of the database as it was, named `workspace.sqlite.before-schema-<n>.bak`, in the project folder.
+- One database upgrade happens the first time a project is opened in 0.5.0 (paper draft). The app keeps a copy of the database as it was, named `workspace.sqlite.before-schema-<n>.bak`, in the project folder.
+- After that upgrade, 0.4.0 can no longer open the project. Update everyone who shares a project at the same time.
 
 ### Added
 
@@ -20,16 +27,17 @@ What changed in each version, newest first. [docs/STATUS.md](docs/STATUS.md) rec
 - The Explore summary rounds to the precision of the data; hover for more digits.
 - Chart download sizes are named by their pixels. They were called journal sizes but did not set a printed width.
 - Pages are ⌘1–⌘7; Export moved from ⌘6 to ⌘7.
+- The installed app's self-test also exports a paper and checks its PDF and Word draft.
 
 ### Fixed
 
+- The 95% confidence band on a scatterplot was drawn in the wrong place when its lower bound was below zero, for example with z-scores or log2 values. The fit line and every number were right. Check any such chart you have already shared.
 - Values that are missing were left blank in the heatmap and correlation matrix, though the note said they were grey. They are grey now.
 - Long measure names on PCA arrows were cut off at the edge of the chart.
 - The button that closes a project was cut off at the edge of the sidebar.
 - A histogram's axis said “Participants” when some participants had several observations.
-- The 95% confidence band on a scatterplot was drawn in the wrong place when its lower bound was below zero, for example with z-scores or log2 values. The fit line and every number were right. Check any such chart you have already shared.
 - On a log axis, the mean and its interval beside a box left out zero and negative values, so they differed from the statistics panel. They are now left out of the chart there, and a note says so.
-- **Select area** selected nothing if the pointer paused during the drag.
+- **Select area** selected nothing if the pointer paused during the drag, and could miss points near the edge when the button was released while still moving.
 - On a busy computer, closing a confirmation could move keyboard focus away from a control chosen since.
 
 ## 0.4.0 (2026-12-07)

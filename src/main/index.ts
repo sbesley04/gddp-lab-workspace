@@ -586,7 +586,7 @@ app.whenReady().then(async () => {
     setTimeout(() => abortSelfTest(outDir, 'timed out after 180 s'), 180_000).unref()
     process.stdout.write(`[self-test] starting ${APP_VERSION} on ${process.platform}-${process.arch}\n`)
     registerIpc()
-    const code = await runSelfTest(process.argv[st + 1], demoWorkbookPath(), uiSmoke)
+    const code = await runSelfTest(process.argv[st + 1], demoWorkbookPath(), { uiSmoke, toPdf: svgToPdf })
     app.exit(code)
     return
   }

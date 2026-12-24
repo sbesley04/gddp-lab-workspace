@@ -17,8 +17,8 @@
 | 0.4.0 | 2026-11-19 | REDCap data dictionary import |
 | 0.4.0 | 2026-11-19 | Faster reload after curation edits on large datasets |
 | 0.4.0 | 2026-11-19 | Packaged build checked; `--self-test` and `--verify-project` no longer hang while the app is open |
-| 0.4.0 | 2026-12-07 | Released with everything above, plus stricter MCP disclosure control, a bug sweep and navigation guards; **current installers** |
-| Unreleased | 2026-12-24 | Paper page (figures, legends, Table 1, checks, Word draft, PDF figures); Compare board to Jupyter notebook |
+| 0.4.0 | 2026-12-07 | Released with everything above, plus stricter MCP disclosure control, a bug sweep and navigation guards |
+| 0.5.0 | 2026-12-24 | Paper page (figures, legends, Table 1, checks, Word draft, PDF figures); Compare board to Jupyter notebook; confidence band fix; **current installers** |
 
 ## Current test inventory
 
@@ -26,7 +26,7 @@
 - `npm run e2e`: Playwright, 21 tests. The full UI workflow, the way from a chart to an exported paper (`e2e/paper.spec.ts`), `--self-test` and `--verify-project` while the app is open (`e2e/standalone.spec.ts`), the confirm dialog, unsaved-changes and double-submit guards and filter validation (`e2e/guards.spec.ts`), area selection on the scatter chart (`e2e/brush.spec.ts`), the comparison of two imports (`e2e/versions.spec.ts`), a REDCap export and data dictionary (`e2e/redcap.spec.ts`), the accessibility checks and the smallest window (`e2e/accessibility.spec.ts`), chart downloads (`e2e/charts.spec.ts`), the tour, wide table, PCA and many-measures views (`e2e/tour-table.spec.ts`), the statistical guardrails, the record check and the error boundary (`e2e/guardrails.spec.ts`), and screenshots of every screen in light and dark mode.
 - `npm run reference:check`: regenerates the three R reference files and compares them with the committed ones (needs R with jsonlite and car).
 - `npm run test:reference`: opt-in, local-only checks against the real workbook; expected counts live in a git-ignored file.
-- `--self-test`: packaged-build smoke test. CI runs it on the app installed from the real DMG (natively and under Rosetta) and from the real Windows setup file.
+- `--self-test`: packaged-build smoke test, 12 steps. From 0.5.0 it also exports a paper and checks the PDF, Word draft and checksums. CI runs it on the app installed from the real DMG (natively and under Rosetta) and from the real Windows setup file.
 - R reference values: `tools/stats_reference.R` (tests, CIs, regression) `tools/multivariate_reference.R` (PCA, biplot vectors, correlation matrix) and `tools/transforms_reference.R` (Box-Cox). Each file records the R and package versions that produced it (R 4.3.2, jsonlite 2.0.0, car 3.1.3).
 
 ## 0.1.0 (first release, 2026-10-22)
@@ -262,7 +262,7 @@ GitHub Actions could not start runs for the repository that day: two runs ended 
 
 Not done: no physical Intel Mac; the Windows install wizard has not been clicked through by hand; `npm run test:reference` (the real-workbook check) was not run.
 
-## Unreleased: paper drafts and notebooks (2026-12-24)
+## 0.5.0: paper drafts and notebooks (2026-12-24)
 
 | Feature | Verification |
 | --- | --- |
@@ -298,7 +298,7 @@ A separate review of the code, before release, found ten more. Three were on scr
 | A possible identifier used only in a filter was written out without being listed for confirmation | `tests/paper.test.ts`, `tests/boardNotebook.test.ts` |
 | The data folder of a paper named images and a manifest that are not in it | `tests/paperExport.test.ts` |
 
-The area-selection test also failed now and then on 0.4.0. The cause was a fault in the app: a pause of about 0.15 s during a drag redrew the chart and ended the drag. `e2e/brush.spec.ts` now pauses on purpose.
+The area-selection test also failed now and then on 0.4.0. The cause was a fault in the app: a pause of about 0.15 s during a drag redrew the chart and ended the drag. `e2e/brush.spec.ts` now pauses on purpose. While preparing 0.5.0 it failed again on a busy computer, which showed two smaller faults: the points under the pointer at the pause were shown for a moment, and the last movement before the button was released could be lost. The test now covers both.
 
 The first run on GitHub (2026-12-24) found two more, which the tests here had missed because they used a large window and an idle computer:
 
@@ -311,10 +311,24 @@ The same run failed on Windows because two tests compared folder paths written w
 
 Not done: journal-specific templates, TIFF or EPS files, reference management, free placement of panels, editing the generated text in the app (edit it in Word), and a legend that explains significance marks (none are drawn).
 
+## 0.5.0 installers (2026-12-24)
+
+| Check | Result |
+| --- | --- |
+| `npm run typecheck`, `npm test`, and `npm run e2e` at the normal and the smallest window size | Clean; 358 of 358 unit tests; 21 of 21 UI tests at each size. In an earlier run on a very busy computer the area-selection test ran out of time (its limit is now longer) and two speed tests missed their limits; both passed when repeated |
+| `npm run reference:check` | R reproduces all three reference files |
+| A synthetic project made with the 0.4.0 source, with a saved view and a recorded analysis, opened in 0.5.0 | Rows, values, variables, saved view, register entry and source file are identical; the records verify; the copy `workspace.sqlite.before-schema-5.bak` is kept. 0.4.0 then refuses the project and says to update the app |
+| GitHub build of commit `3d99a25`, started by hand (run 51646091993) | Passed on Mac and Windows. Unit tests: 338 of 358 on each; the other 20 draw notebook charts with Python libraries that GitHub's machines lack, and pass locally. UI tests (Mac, smallest window): 21 of 21 |
+| Mac DMG from that run | Universal app, version 0.5.0, code seal valid, fuses set. `--self-test` 12 of 12 natively and under Rosetta on GitHub, and 12 of 12 natively again on the downloaded file |
+| Windows setup file from that run | Installed silently on GitHub's Windows machine, fuses set, `--self-test` 12 of 12, uninstalled cleanly |
+| Files kept for publishing | The two files from that run, with `SHA256SUMS.txt` checked |
+
+Not done: no physical Intel Mac; the Windows install wizard has not been clicked through by hand; `npm run test:reference` (the real-workbook check) was not run.
+
 ## Remaining work
 
 1. Run the NSIS install wizard by hand on Windows 10/11, then import, save, export and reopen through the UI. CI already runs the unit tests and the packaged `--self-test` on Windows.
-2. Publish the 0.4.0 installers to the lab server ([LAB_SERVER.md](LAB_SERVER.md)).
+2. Publish the 0.5.0 installers to the lab server ([LAB_SERVER.md](LAB_SERVER.md)).
 3. Move the repository and the 0.3.1 installers to the NAS ([LAB_SERVER.md](LAB_SERVER.md), sections 1 and 4).
 4. Obtain signing credentials and notarise or sign (see [SIGNING.md](SIGNING.md)).
 5. Curator decisions recorded in the local workbook notes (see [WORKBOOK_SEMANTICS.md](WORKBOOK_SEMANTICS.md)):

@@ -14,7 +14,7 @@ import { assertPlainSvg, composeFigure, figureSizeMm, layoutFigure, mmToPx, pngS
 import { countPercent, decimalsFor, listText, num, pText } from '@core/reportFormat'
 import { boardSnapshot, boardViews } from './boardFixture'
 import { variable } from './synthetic'
-import { solidPng } from './png'
+import { solidPng } from '../src/main/png'
 
 const confirmed = (value: string) => ({ value, status: 'confirmed' as const, provenance: 'Curator', revisionId: null })
 

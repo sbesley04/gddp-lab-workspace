@@ -13,9 +13,13 @@ import { writeContextExport } from './exportService'
 import { createBackup, restoreBackup } from './backup'
 import { recordAnalysis } from './register'
 import { verifyIntegrity } from './integrity'
+import { savePaper, writePaper } from './paper'
+import { solidPng } from './png'
 import { computeSelection } from '@core/selection'
 import { pcaPlot } from '@core/pca'
 import { correlationFromSelection } from '@core/matrix'
+import { composeFigure, FIGURE_WIDTHS, layoutFigure } from '@core/figureSize'
+import { emptyPaper } from '@core/paper'
 import { emptyFilter } from '@core/types'
 import { APP_VERSION } from './version'
 
@@ -32,7 +36,13 @@ export function abortSelfTest(outDir: string | undefined, reason: string): never
   process.exit(2)
 }
 
-export async function runSelfTest(outDir: string | undefined, demoPath: string, uiSmoke?: () => Promise<string>): Promise<number> {
+/** The parts that need Electron, handed in by index.ts. */
+export interface SelfTestElectron {
+  uiSmoke: () => Promise<string>
+  toPdf: Parameters<typeof writePaper>[5]
+}
+
+export async function runSelfTest(outDir: string | undefined, demoPath: string, electron?: SelfTestElectron): Promise<number> {
   const steps: { step: string; ok: boolean; detail?: string }[] = []
   const work = mkdtempSync(join(tmpdir(), 'bari-selftest-'))
   const check = (step: string, ok: boolean, detail?: string) => {
@@ -78,6 +88,28 @@ export async function runSelfTest(outDir: string | undefined, demoPath: string, 
       const first = recordAnalysis(p, { spec, chart: scatter, metadataVersion: v2.metadataVersion, author: null })
       const again = recordAnalysis(p, { spec, chart: scatter, metadataVersion: v2.metadataVersion, author: null })
       check('analysis register records each analysis once', first.recorded && !again.recorded && again.totals.analyses === 1 && again.totals.tests === first.tests, `${first.tests} p-values`)
+      if (electron) {
+        // One figure with a plain drawing. What differs between computers is the PDF, printed by a hidden window.
+        const shown = saveView(p, { name: 'self-test figure', description: null, metadataVersion: v2.metadataVersion, author: null, spec: { schema: 1, selection: spec, chart: { ...scatter, analysis: { requested: true, fitLine: true, confidenceBand: true, predictionBand: false, meanCi: false } }, transformations: [], missingDataPolicy: 'exclude-missing' } })
+        savePaper(p, { ...emptyPaper(), title: 'Self test', figures: [{ id: 'f1', title: null, width: 'single', panels: [shown.id] }] }, null)
+        const l = layoutFigure('single', [null])
+        const svg = composeFigure(l, l.panels.map((a) => `<svg xmlns="http://www.w3.org/2000/svg" width="${a.w}" height="${a.h}"><text x="20" y="40" font-family="Arial, Helvetica, sans-serif" font-size="12">Self test</text></svg>`))
+        const png = `data:image/png;base64,${Buffer.from(solidPng(Math.round(l.widthPx), Math.round(l.heightPx))).toString('base64')}`
+        const dir = join(work, 'paper')
+        await writePaper(p, [{ figureId: 'f1', svg, png }], { includeData: false, keyMode: 'project_pseudonym', confirmedQuasiIdentifiers: [] }, dir, null, electron.toPdf)
+        const listed = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')).files as { name: string; sha256: string }[]
+        const pdf = readFileSync(join(dir, 'figures', 'Figure 1.pdf')).toString('latin1')
+        const width = Number(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)/.exec(pdf)?.[1])
+        const word = strFromU8(unzipSync(new Uint8Array(readFileSync(join(dir, 'Draft.docx'))))['word/document.xml'])
+        const wrong = [
+          listed.every((f) => sha256(new Uint8Array(readFileSync(join(dir, ...f.name.split('/'))))) === f.sha256) ? '' : 'a file does not match its checksum',
+          pdf.startsWith('%PDF-') && pdf.match(/\/Type\s*\/Page\b/g)?.length === 1 ? '' : 'the PDF is not one page',
+          Math.abs((width / 72) * 25.4 - FIGURE_WIDTHS.single.mm) < 1 ? '' : `the PDF is ${width} points wide`,
+          pdf.includes('/Font') ? '' : 'the PDF has no text',
+          word.includes('Self test') && word.includes('Figure 1') ? '' : 'the Word draft has no title or legend'
+        ].filter(Boolean)
+        check('paper exports as Word, PDF, images and tables', !wrong.length, wrong.join('; ') || `${listed.length} files; PDF ${Math.round((width / 72) * 25.4)} mm wide`)
+      }
     }
     const records = verifyIntegrity(p.db)
     check('audit log, revisions and analysis register verify against their hash chain', records.ok && records.entries > 0, `${records.entries} entries${records.problems[0] ? `; ${records.problems[0].detail}` : ''}`)
@@ -88,7 +120,7 @@ export async function runSelfTest(outDir: string | undefined, demoPath: string, 
     const p3 = Project.open(restored.dir)
     check('backup/restore preserves observations', datasetContentHash(p3, datasetVersionId) === hash)
     p3.close()
-    if (uiSmoke) check('user interface loads', true, await uiSmoke())
+    if (electron) check('user interface loads', true, await electron.uiSmoke())
   } catch (e) {
     code = 1
     if (!steps.some((s) => !s.ok)) {

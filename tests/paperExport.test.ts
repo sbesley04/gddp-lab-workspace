@@ -17,7 +17,7 @@ import { composeFigure, layoutFigure, pngSize } from '@core/figureSize'
 import { emptyPaper, type PaperDraft } from '@core/paper'
 import { emptyFilter, type ChartConfig } from '@core/types'
 import { schemas } from '@shared/ipc'
-import { solidPng } from './png'
+import { solidPng } from '../src/main/png'
 
 let root: string
 let out: string

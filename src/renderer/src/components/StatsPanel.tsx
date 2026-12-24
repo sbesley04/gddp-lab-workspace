@@ -6,6 +6,7 @@ import { fmt, fmtCi, formatP } from '@core/analysis'
 import { analyseDistribution, analyseScatter, analysisFingerprint } from '@core/analysisRun'
 import { independenceMessage, repeatInfo, visitScopeText, visitsOfRows, type RepeatInfo, type VisitCount } from '@core/independence'
 import { CENSORING_BIAS_THRESHOLD, censoringDirection, censoringNote, censoringPercent, type CensoringInfo } from '@core/censoring'
+import { distributionMethodsText, distributionResultText, distributionTable, scatterMethodsText, scatterResultText, scatterTable } from '@core/reportText'
 import { call } from '../api'
 import { useStore } from '../store'
 import { useSpec } from '../lib/selection'
@@ -202,39 +203,10 @@ export function DistributionStats({ data, measure, group, chart, snapshot, onCha
   const visits = visitsOfRows(snapshot, res.groups.flatMap((g) => g.rows))
   const scope = visitScopeText(visits)
   const censNotes = res.groups.map((g) => censoringNote(g.censoring, group ? `${name}, ${g.label}` : name)).filter((x): x is string => !!x)
-  const tsv = () => {
-    const rows = [['Group', 'n', 'Mean', 'SD', 'SE', '95% CI mean (lower)', '95% CI mean (upper)', 'Median', 'Q1', 'Q3', '95% CI median (lower)', '95% CI median (upper)', 'Geometric mean', 'CV %', 'Skewness', 'Excess kurtosis', 'Shapiro–Wilk W', 'Shapiro–Wilk p', 'Censored (left out)', 'Measured (numeric + censored)']]
-    for (const g of res.groups) {
-      const d = g.d
-      rows.push([g.label, String(d.n), ...[d.mean, d.sd, d.se, d.meanCi?.lower, d.meanCi?.upper, d.median, d.q1, d.q3, d.medianCi?.lower, d.medianCi?.upper, d.geoMean, d.cv, d.skewness, d.kurtosis, d.shapiro?.w, d.shapiro?.p].map((v) => (v === null || v === undefined ? '' : String(v))), String(g.censoring.censored), String(g.censoring.numeric + g.censoring.censored)])
-    }
-    if (res.two?.t) rows.push([], ["Welch's t", 'difference', String(res.two.t.diff), 'CI', String(res.two.t.ci.lower), String(res.two.t.ci.upper), 't', String(res.two.t.t), 'df', String(res.two.t.df), 'p', String(res.two.t.p)])
-    if (res.two?.mw) rows.push(['Mann–Whitney', 'W', String(res.two.mw.w), 'p', String(res.two.mw.p), 'rank-biserial r', String(res.two.mw.rankBiserial), 'Hodges–Lehmann', String(res.two.mw.hodgesLehmann)])
-    if (res.two?.g) rows.push(["Hedges' g", String(res.two.g.g), 'CI', String(res.two.g.ci.lower), String(res.two.g.ci.upper)])
-    if (res.many) {
-      const m = res.many
-      if (m.welch) rows.push([], ['Welch ANOVA', 'F', String(m.welch.f), 'df1', String(m.welch.df1), 'df2', String(m.welch.df2), 'p', String(m.welch.p)])
-      if (m.classic) rows.push(['One-way ANOVA', 'F', String(m.classic.f), 'df1', String(m.classic.df1), 'df2', String(m.classic.df2), 'p', String(m.classic.p), 'eta²', String(m.classic.etaSquared)])
-      if (m.kw) rows.push(['Kruskal–Wallis', 'H', String(m.kw.h), 'df', String(m.kw.df), 'p', String(m.kw.p), 'epsilon²', String(m.kw.epsilonSquared)])
-      m.pairs.forEach((p, i) => rows.push([`${p.a} vs ${p.b}`, 'diff', String(p.t?.diff ?? ''), 'Welch p', String(p.t?.p ?? ''), 'Holm', String(m.holmT[i]), 'MW p', String(p.mw?.p ?? ''), 'Holm', String(m.holmMw[i])]))
-    }
-    return rows.map((r) => r.join('\t')).join('\n')
-  }
-  const methods = () =>
-    `Exploratory analyses of ${name} were performed in ${provenance(snapshot)}. ` +
-    'Continuous variables are summarised as mean (SD) and median [IQR]; 95% confidence intervals use the t distribution for means, the log-scale t interval for geometric means, and the distribution-free order-statistic method for medians. Quartiles use Hyndman–Fan type 7 interpolation. Normality was assessed with the Shapiro–Wilk test. ' +
-    (res.two ? "Two-group differences were assessed with Welch's t-test (mean difference with 95% CI; effect size Hedges' g with 95% CI) and the Wilcoxon–Mann–Whitney test (exact for n < 50 per group without ties, otherwise normal approximation with continuity correction; effect size rank-biserial correlation; Hodges–Lehmann location shift). " : '') +
-    (res.many ? "Differences among groups were assessed with Welch's heteroscedastic one-way ANOVA, classic one-way ANOVA (η²) and the Kruskal–Wallis test (ε²); homogeneity of variance with the Brown–Forsythe test. Pairwise comparisons used Welch's t and Mann–Whitney tests with Holm adjustment. " : '') +
-    `All tests were two-sided. The analysis used ${scope}; each participant contributed one observation. Missing, censored, non-numeric and QC-excluded observations were excluded (QC policy: ${qcPolicyText(qc)}); n is reported per group. ` +
-    (censNotes.length ? `${censNotes.join(' ')} ` : '') +
-    'Results are exploratory and unadjusted for the number of analyses performed.'
-  const apa = () =>
-    res.groups.map((g) => `${g.label}: M = ${fmt(g.d.mean)}, SD = ${fmt(g.d.sd)}, 95% CI ${fmtCi(g.d.meanCi)}, Mdn = ${fmt(g.d.median)} [IQR ${fmt(g.d.q1)}–${fmt(g.d.q3)}], n = ${g.d.n}`).join('; ') +
-    (res.two?.t ? `. Welch's t(${fmt(res.two.t.df, 1)}) = ${fmt(res.two.t.t)}, p ${formatP(res.two.t.p)}, mean difference ${fmt(res.two.t.diff)}, 95% CI ${fmtCi(res.two.t.ci)}${res.two.g ? `, Hedges' g = ${fmt(res.two.g.g)}, 95% CI ${fmtCi(res.two.g.ci)}` : ''}` : '') +
-    (res.two?.mw ? `; Mann–Whitney W = ${fmt(res.two.mw.w, 1)}, p ${formatP(res.two.mw.p)}, r = ${fmt(res.two.mw.rankBiserial)}` : '') +
-    (res.many?.welch ? `. Welch's F(${fmt(res.many.welch.df1, 0)}, ${fmt(res.many.welch.df2, 1)}) = ${fmt(res.many.welch.f)}, p ${formatP(res.many.welch.p)}` : '') +
-    (res.many?.kw ? `; Kruskal–Wallis H(${res.many.kw.df}) = ${fmt(res.many.kw.h)}, p ${formatP(res.many.kw.p)}, ε² = ${fmt(res.many.kw.epsilonSquared)}` : '') +
-    '.'
+  const input = { names: [name], provenance: provenance(snapshot), scope, qcPolicy: qcPolicyText(qc), censoring: censNotes }
+  const tsv = () => distributionTable(res).map((r) => r.join('\t')).join('\n')
+  const methods = () => distributionMethodsText(res, input)
+  const results = () => distributionResultText(res)
   const small = res.groups.filter((g) => g.d.n < 3)
   return (
     <Shell
@@ -243,7 +215,7 @@ export function DistributionStats({ data, measure, group, chart, snapshot, onCha
       actions={
         <>
           <button className="btn sm" onClick={() => copy(tsv(), 'Results table')}><Copy size={13} /> Table (TSV)</button>
-          {!res.blocked && <button className="btn sm" onClick={() => copy(apa(), 'Results summary')}><Copy size={13} /> APA summary</button>}
+          {!res.blocked && <button className="btn sm" onClick={() => copy(results(), 'Results text')}><Copy size={13} /> Results text</button>}
           {!res.blocked && <button className="btn sm" onClick={() => copy(methods(), 'Methods text')}><FileText size={13} /> Methods text</button>}
         </>
       }
@@ -352,33 +324,9 @@ export function ScatterStats({ data, x, y, chart, snapshot, onChange, onHighligh
     )
   const scaleNote = fi.info.transformX || fi.info.transformY ? `Pearson r and the linear fit use log10(${[fi.info.transformX ? label(x) : null, fi.info.transformY ? label(y) : null].filter(Boolean).join(') and log10(')}), matching the log axes${fi.info.excluded ? `; ${fi.info.excluded} non-positive pair(s) excluded` : ''}. Rank correlations are scale-invariant.` : null
   const pid = (i: number) => snapshot.rows[fi.rows[i]]?.participantId
-  const tsv = () => {
-    const rows: string[][] = [['Statistic', 'Estimate', 'CI lower', 'CI upper', 'Statistic value', 'df', 'p']]
-    if (res.pearson) rows.push(["Pearson's r", String(res.pearson.estimate), String(res.pearson.ci?.lower ?? ''), String(res.pearson.ci?.upper ?? ''), String(res.pearson.statistic), String(res.pearson.df ?? ''), String(res.pearson.p)])
-    if (res.spearman) rows.push(["Spearman's rho", String(res.spearman.estimate), String(res.spearman.ci?.lower ?? ''), String(res.spearman.ci?.upper ?? ''), String(res.spearman.statistic), String(res.spearman.df ?? ''), String(res.spearman.p)])
-    if (res.kendall) rows.push(["Kendall's tau-b", String(res.kendall.estimate), '', '', String(res.kendall.statistic), '', String(res.kendall.p)])
-    if (fit) {
-      rows.push(['Intercept', String(fit.intercept.estimate), String(fit.intercept.ci.lower), String(fit.intercept.ci.upper), String(fit.intercept.t), String(fit.df2), String(fit.intercept.p)])
-      rows.push(['Slope', String(fit.slope.estimate), String(fit.slope.ci.lower), String(fit.slope.ci.upper), String(fit.slope.t), String(fit.df2), String(fit.slope.p)])
-      rows.push(['R²', String(fit.r2)], ['Adjusted R²', String(fit.adjR2)], ['Residual SE', String(fit.sigma)], ['F', String(fit.f), '', '', '', `1, ${fit.df2}`, String(fit.p)])
-    }
-    return rows.map((r) => r.join('\t')).join('\n')
-  }
-  const methods = () =>
-    `Exploratory associations between ${label(x)} and ${label(y)} were examined in ${provenance(snapshot)}. ` +
-    "Pearson's r (t test; 95% CI by Fisher's z transformation), Spearman's ρ (t approximation; 95% CI by Fisher's z with the Bonett–Wright standard error) and Kendall's τ-b (tie-corrected normal approximation) were calculated. " +
-    `A simple ordinary least-squares regression of ${label(y)} on ${label(x)} was fitted${scaleNote ? ' on the log10 scale' : ''}; 95% confidence intervals for coefficients and for the mean response use the t distribution. Residual normality was assessed with the Shapiro–Wilk test and influence with Cook's distance (threshold 4/n). ` +
-    `All tests were two-sided. The analysis used ${scope}; each participant contributed one observation, and only observations with numeric values for both measures were analysed (n = ${fi.xs.length}). Missing, censored, non-numeric and QC-excluded observations were excluded (QC policy: ${qcPolicyText(qc)}). ` +
-    (censNotes.length ? `${censNotes.join(' ')} ` : '') +
-    'Results are exploratory and unadjusted for multiple analyses.'
-  const apa = () =>
-    [
-      res.pearson && `Pearson r(${res.pearson.df}) = ${fmt(res.pearson.estimate)}, 95% CI ${fmtCi(res.pearson.ci)}, p ${formatP(res.pearson.p)}`,
-      res.spearman && `Spearman ρ = ${fmt(res.spearman.estimate)}, 95% CI ${fmtCi(res.spearman.ci)}, p ${formatP(res.spearman.p)}`,
-      fit && `slope b = ${fmt(fit.slope.estimate, 3)}, 95% CI ${fmtCi(fit.slope.ci, 3)}, t(${fit.df2}) = ${fmt(fit.slope.t)}, p ${formatP(fit.slope.p)}, R² = ${fmt(fit.r2)}`
-    ]
-      .filter(Boolean)
-      .join('; ') + `; n = ${fi.xs.length}.`
+  const tsv = () => scatterTable(res).map((r) => r.join('\t')).join('\n')
+  const methods = () => scatterMethodsText(res, { names: [label(x), label(y)], provenance: provenance(snapshot), scope, qcPolicy: qcPolicyText(qc), censoring: censNotes })
+  const results = () => scatterResultText(res)
   return (
     <Shell
       title={`Statistics · ${label(y)} vs ${label(x)}`}
@@ -386,7 +334,7 @@ export function ScatterStats({ data, x, y, chart, snapshot, onChange, onHighligh
       actions={
         <>
           <button className="btn sm" onClick={() => copy(tsv(), 'Results table')}><Copy size={13} /> Table (TSV)</button>
-          <button className="btn sm" onClick={() => copy(apa(), 'Results summary')}><Copy size={13} /> APA summary</button>
+          <button className="btn sm" onClick={() => copy(results(), 'Results text')}><Copy size={13} /> Results text</button>
           <button className="btn sm" onClick={() => copy(methods(), 'Methods text')}><FileText size={13} /> Methods text</button>
         </>
       }

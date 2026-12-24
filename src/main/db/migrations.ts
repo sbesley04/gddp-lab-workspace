@@ -254,5 +254,14 @@ CREATE TABLE integrity_chain (
 );
 CREATE TRIGGER integrity_chain_immutable BEFORE UPDATE ON integrity_chain BEGIN SELECT RAISE(ABORT, 'the integrity chain is append-only'); END;
 CREATE TRIGGER integrity_chain_nodelete BEFORE DELETE ON integrity_chain BEGIN SELECT RAISE(ABORT, 'the integrity chain is append-only'); END;
+`,
+  /* 5: the paper draft (which saved views become which figures; editable, like a board) */ `
+CREATE TABLE paper_draft (
+  id TEXT PRIMARY KEY,
+  draft_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  author_label TEXT
+);
 `
 ]

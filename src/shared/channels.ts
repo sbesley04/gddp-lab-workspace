@@ -12,6 +12,7 @@ export const CHANNELS = [
   'analysis:record', 'analysis:list', 'integrity:verify',
   'backup:create', 'backup:restore',
   'settings:setAuthor',
-  'boards:list', 'boards:get', 'boards:save', 'boards:delete'
+  'boards:list', 'boards:get', 'boards:save', 'boards:delete',
+  'paper:get', 'paper:save', 'paper:export'
 ] as const
 export type ChannelName = (typeof CHANNELS)[number]

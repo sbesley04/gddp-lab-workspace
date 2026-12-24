@@ -43,7 +43,7 @@ export interface BoardExportPreview {
   files: string[]
 }
 
-interface LayoutCard {
+export interface LayoutCard {
   id: string
   kind: 'view' | 'note'
   viewId: string | null
@@ -67,20 +67,18 @@ export function pngBytes(dataUrl: string): Buffer {
   return bytes
 }
 
-function buildPackage(project: Project, boardId: string, opts: BoardExportOptions, images: Record<string, string> | undefined, createdAt: string): BoardPackage {
-  const board = getBoard(project, boardId)
-  if (!board) throw new Error('Board not found.')
-  const layout = (board.layout ?? {}) as { cards?: LayoutCard[]; boardStyle?: ChartStyle | null }
+/** Reads each card's saved view, pinned snapshot and fingerprint. Used for boards and for the data behind a paper. */
+export function resolveCards(project: Project, layoutCards: LayoutCard[], boardStyle: ChartStyle | null): BoardCardInput[] {
   const snapshots = new Map<string, DatasetSnapshot>()
   const snapshotOf = (versionId: string, asOf: number) => {
     const k = `${versionId}@${asOf}`
     if (!snapshots.has(k)) snapshots.set(k, buildSnapshot(project, versionId, asOf))
     return snapshots.get(k)!
   }
-  const cards: BoardCardInput[] = (layout.cards ?? []).map((c) => {
+  return layoutCards.map((c) => {
     if (c.kind === 'note') return { kind: 'note', id: c.id, x: c.x, y: c.y, text: c.text ?? '' }
     const view = c.viewId ? getView(project, c.viewId) : null
-    const style = c.style ?? layout.boardStyle ?? null
+    const style = c.style ?? boardStyle
     if (!view) return { kind: 'view', id: c.id, x: c.x, y: c.y, w: c.w, h: c.h, view: null, style, snapshot: null, fingerprint: null }
     let snapshot: DatasetSnapshot | null = null
     let fingerprint: string | null = null
@@ -96,6 +94,13 @@ function buildPackage(project: Project, boardId: string, opts: BoardExportOption
       view: { id: view.id, name: view.name, datasetVersionNumber: view.datasetVersionNumber, metadataVersion: view.metadataVersion, metadataChangedSince: view.metadataChangedSince, spec: view.spec }
     }
   })
+}
+
+function buildPackage(project: Project, boardId: string, opts: BoardExportOptions, images: Record<string, string> | undefined, createdAt: string): BoardPackage {
+  const board = getBoard(project, boardId)
+  if (!board) throw new Error('Board not found.')
+  const layout = (board.layout ?? {}) as { cards?: LayoutCard[]; boardStyle?: ChartStyle | null }
+  const cards = resolveCards(project, layout.cards ?? [], layout.boardStyle ?? null)
   return buildBoardPackage({
     boardName: board.name, createdAt, appVersion: APP_VERSION, keyMode: opts.keyMode,
     keyFor: keyFunction(project, opts.keyMode), cards, images
@@ -130,6 +135,22 @@ export function previewBoardExport(project: Project, boardId: string, opts: Boar
   return previewOf(pkg, board.name, opts, all)
 }
 
+/** Writes files into a temporary folder beside destDir, then renames it, so a failed export leaves nothing behind. */
+export function writeFolder(destDir: string, files: Record<string, Uint8Array>): void {
+  const tmp = join(dirname(destDir), `.${basename(destDir)}.partial-${randomBytes(4).toString('hex')}`)
+  try {
+    for (const [name, bytes] of Object.entries(files)) {
+      const path = join(tmp, ...name.split('/'))
+      mkdirSync(dirname(path), { recursive: true })
+      writeFileSync(path, bytes)
+    }
+    renameSync(tmp, destDir)
+  } catch (e) {
+    removeTree(tmp)
+    throw e
+  }
+}
+
 export interface BoardExportResult {
   folderName: string
   files: number
@@ -137,10 +158,7 @@ export interface BoardExportResult {
   skipped: number
 }
 
-/**
- * Writes the export into a new folder at destDir (which must not exist yet). Files are written into a temporary folder
- * beside it, then renamed, so a failed export leaves nothing behind.
- */
+/** Writes the export into a new folder at destDir, which must not exist yet. */
 export function writeBoardExport(project: Project, boardId: string, opts: BoardExportOptions, images: BoardExportImages, destDir: string, author: string | null): BoardExportResult {
   if (existsSync(destDir)) throw new Error(`A file or folder named “${basename(destDir)}” already exists there. Choose another name.`)
   const createdAt = new Date().toISOString()
@@ -184,18 +202,7 @@ export function writeBoardExport(project: Project, boardId: string, opts: BoardE
   }
   out['manifest.json'] = Buffer.from(JSON.stringify(manifest, null, 2), 'utf8')
 
-  const tmp = join(dirname(destDir), `.${basename(destDir)}.partial-${randomBytes(4).toString('hex')}`)
-  try {
-    for (const [name, bytes] of Object.entries(out)) {
-      const path = join(tmp, ...name.split('/'))
-      mkdirSync(dirname(path), { recursive: true })
-      writeFileSync(path, bytes)
-    }
-    renameSync(tmp, destDir)
-  } catch (e) {
-    removeTree(tmp)
-    throw e
-  }
+  writeFolder(destDir, out)
   const versions = [...new Set(pkg.charts.map((c) => `${c.datasetVersionNumber}@${c.metadataVersion}`))]
   project.db.transaction(() => {
     project.db.run(

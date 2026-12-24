@@ -1,6 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import * as Popover from '@radix-ui/react-popover'
-import { ArrowLeft, Download, GripHorizontal, LayoutGrid, Maximize2, Minus, Plus, StickyNote, Trash2, X, Loader2, Check, Pin } from 'lucide-react'
+import { ArrowLeft, Download, GripHorizontal, LayoutGrid, Maximize2, Minus, Plus, StickyNote, Trash2, X, Loader2, Check, Pin, NotebookPen } from 'lucide-react'
 import type { ChartStyle, DatasetSnapshot, SavedViewSpec } from '@core/types'
 import { normalizeChart } from '@core/chartStyle'
 import { computeSelection, describeFilter, getObservation } from '@core/selection'
@@ -11,10 +11,11 @@ import { displayValue } from '@core/values'
 import { call } from '../api'
 import { useStore, errorText } from '../store'
 import { label, qcPolicyText } from '../lib/format'
-import { EChart, type EChartHandle } from './EChart'
+import { EChart, renderOptionSvg, svgToPng, type EChartHandle } from './EChart'
 import { correlationOption, distributionOption, heatmapOption, histogramOption, pcaOption, scatterOption } from './chartOptions'
 import { correlationFromSelection, heatmapData } from '@core/matrix'
 import { StyleEditor } from './ChartControls'
+import { BoardExportDialog, type BoardExportOptions } from './BoardExportDialog'
 import { useScheme } from '../pages/Explore'
 
 export interface BoardCard {
@@ -70,6 +71,8 @@ const newId = () => Math.random().toString(36).slice(2, 10)
 
 interface CardHandle {
   svg: () => string | null
+  /** The chart drawn for an export: light background, no participant identifiers, at the card's size. */
+  exportSvg: () => { svg: string; width: number; height: number; background: string } | null
 }
 
 export function BoardEditor({ boardId, onBack }: { boardId: string; onBack: () => void }) {
@@ -179,6 +182,30 @@ export function BoardEditor({ boardId, onBack }: { boardId: string; onBack: () =
     }
   }
 
+  const [packageOpen, setPackageOpen] = useState(false)
+  // The main process reads the board from the project, so the layout on screen is saved first.
+  const saveNow = async () => {
+    if (!board) return
+    await call('boards:save', { id: board.id, name: board.name, layout: board.layout })
+    dirty.current = false
+    setSaveState('saved')
+  }
+  const exportPackage = async (options: BoardExportOptions) => {
+    if (!board) return
+    await saveNow()
+    const cards: Record<string, string> = {}
+    for (const c of board.layout.cards) {
+      const e = cardRefs.current.get(c.id)?.exportSvg()
+      if (e) cards[c.id] = await svgToPng(e.svg, e.width, e.height, 2, e.background)
+    }
+    const boardPng = await rasterize(composeBoardSvg(board, views, cardRefs.current, true), 1.5)
+    const r = await call<{ folderName: string; charts: number; files: number } | null>('export:board', { id: board.id, options, images: { cards, board: boardPng } })
+    if (r) {
+      toast('success', `Exported ${r.charts} chart(s) to the folder “${r.folderName}”`)
+      setPackageOpen(false)
+    }
+  }
+
   if (!board) return <div className="paper empty"><Loader2 className="spin" /></div>
   const viewById = new Map(views.map((v) => [v.id, v]))
   const g = board.layout.grid
@@ -212,6 +239,9 @@ export function BoardEditor({ boardId, onBack }: { boardId: string; onBack: () =
                 <Popover.Close asChild>
                   <button className="list-item" onClick={() => exportBoard('png')}><div><div className="t">PNG (2×)</div><div className="s">Whole board as an image</div></div></button>
                 </Popover.Close>
+                <Popover.Close asChild>
+                  <button className="list-item" onClick={() => setPackageOpen(true)} data-testid="board-export-notebook"><div><div className="t"><NotebookPen size={13} /> Notebook package…</div><div className="s">Images, data and Python code for every chart</div></div></button>
+                </Popover.Close>
               </div>
             </Popover.Content>
           </Popover.Portal>
@@ -237,7 +267,7 @@ export function BoardEditor({ boardId, onBack }: { boardId: string; onBack: () =
                 {c.kind === 'note' ? (
                   <textarea className="board-note" value={c.text ?? ''} placeholder="Write a note…" onChange={(e) => updateCard(c.id, { text: e.target.value })} aria-label="Note text" />
                 ) : viewById.get(c.viewId ?? '') ? (
-                  <ViewChart ref={(h) => { if (h) cardRefs.current.set(c.id, h); else cardRefs.current.delete(c.id) }} view={viewById.get(c.viewId!)!} style={c.style ?? board.layout.boardStyle} width={c.w - 16} />
+                  <ViewChart ref={(h) => { if (h) cardRefs.current.set(c.id, h); else cardRefs.current.delete(c.id) }} view={viewById.get(c.viewId!)!} style={c.style ?? board.layout.boardStyle} width={c.w - 16} height={c.h - HEADER - 34} />
                 ) : (
                   <div className="empty small">This saved view was deleted.</div>
                 )}
@@ -246,6 +276,7 @@ export function BoardEditor({ boardId, onBack }: { boardId: string; onBack: () =
           </div>
         </div>
       </div>
+      {packageOpen && <BoardExportDialog boardId={board.id} prepare={saveNow} onExport={exportPackage} onClose={() => setPackageOpen(false)} />}
       <p className="small muted" style={{ margin: 0 }}>Layout saves automatically. Statistics overlays and axis bounds come from each saved view; styles here change appearance only.</p>
     </div>
   )
@@ -318,7 +349,7 @@ function CardFrame({ card, zoom, grid, onChange, onFront, onRemove, title, extra
   )
 }
 
-const ViewChart = forwardRef<CardHandle, { view: ViewRecord; style: ChartStyle | null; width: number }>(function ViewChart({ view, style, width }, ref) {
+const ViewChart = forwardRef<CardHandle, { view: ViewRecord; style: ChartStyle | null; width: number; height: number }>(function ViewChart({ view, style, width, height }, ref) {
   const [snap, setSnap] = useState<DatasetSnapshot | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const dark = useScheme()
@@ -326,12 +357,15 @@ const ViewChart = forwardRef<CardHandle, { view: ViewRecord; style: ChartStyle |
   useEffect(() => {
     loadSnapshot(view.datasetVersionId, view.metadataVersion).then(setSnap).catch((e) => setErr(errorText(e)))
   }, [view.datasetVersionId, view.metadataVersion])
-  const chart = useMemo(() => {
+  const shown = useMemo(() => {
     const c = normalizeChart(view.spec.chart)
     return style ? { ...c, style } : c
   }, [view, style])
-  const built = useMemo(() => {
+  // forExport: a light background and no participant identifiers, for images that leave the app.
+  const make = useCallback((dark: boolean, forExport: boolean) => {
     if (!snap) return null
+    const chart = forExport ? { ...shown, style: { ...shown.style, background: shown.style.background === 'black' ? ('black' as const) : ('white' as const) } } : shown
+    const ctxExtra = { hideParticipantIds: forExport }
     const sel = computeSelection(snap, view.spec.selection)
     const byKey = new Map(snap.variables.map((v) => [v.key, v]))
     const m = chart.measureKey ? byKey.get(chart.measureKey) : undefined
@@ -342,32 +376,42 @@ const ViewChart = forwardRef<CardHandle, { view: ViewRecord; style: ChartStyle |
       const cv = chart.colorKey ? byKey.get(chart.colorKey) ?? null : null
       const hist = chart.distStyle === 'histogram'
       const data = distributionData(sel, m.index, g?.index ?? null, hist ? 'linear' : chart.yScale, { transform: chart.transformMeasure, colorVar: hist ? null : cv?.index ?? null })
-      return { kind: 'chart' as const, ...(hist ? histogramOption : distributionOption)(data, transformedVariable(m, chart.transformMeasure), g, chart, { dark, highlight: new Set(), subtitle, colorTitle: cv ? label(cv) : null }) }
+      return { kind: 'chart' as const, ...(hist ? histogramOption : distributionOption)(data, transformedVariable(m, chart.transformMeasure), g, chart, { dark, highlight: new Set(), subtitle, colorTitle: cv ? label(cv) : null, ...ctxExtra }) }
     }
     if (chart.type === 'correlation' || chart.type === 'heatmap') {
       const vs = (chart.variableSet ?? []).map((k) => byKey.get(k)).filter((v): v is NonNullable<typeof v> => !!v)
       if (vs.length < (chart.type === 'correlation' ? 2 : 1)) return { kind: 'note' as const, text: 'Not enough variables in this view.' }
-      if (chart.type === 'correlation') return { kind: 'chart' as const, ...correlationOption(correlationFromSelection(sel, vs, chart.corrMethod), vs, chart, { dark, highlight: new Set(), subtitle }) }
+      if (chart.type === 'correlation') return { kind: 'chart' as const, ...correlationOption(correlationFromSelection(sel, vs, chart.corrMethod), vs, chart, { dark, highlight: new Set(), subtitle, ...ctxExtra }) }
       const cv = chart.colorKey ? byKey.get(chart.colorKey) ?? null : null
-      return { kind: 'chart' as const, ...heatmapOption(heatmapData(sel, vs, cv?.index ?? null), vs, chart, { dark, highlight: new Set(), subtitle, colorTitle: cv ? label(cv) : null }) }
+      return { kind: 'chart' as const, ...heatmapOption(heatmapData(sel, vs, cv?.index ?? null), vs, chart, { dark, highlight: new Set(), subtitle, colorTitle: cv ? label(cv) : null, ...ctxExtra }) }
     }
     if (chart.type === 'pca') {
       const vs = (chart.variableSet ?? []).map((k) => byKey.get(k)).filter((v): v is NonNullable<typeof v> => !!v)
       const cv = chart.colorKey ? byKey.get(chart.colorKey) ?? null : null
       const plot = pcaPlot(sel, vs, cv?.index ?? null)
       if (!plot.result) return { kind: 'note' as const, text: plot.error ?? 'No PCA result.' }
-      return { kind: 'chart' as const, ...pcaOption(plot, 0, 1, chart, { dark, highlight: new Set(), subtitle, colorTitle: cv ? label(cv) : null }) }
+      return { kind: 'chart' as const, ...pcaOption(plot, 0, 1, chart, { dark, highlight: new Set(), subtitle, colorTitle: cv ? label(cv) : null, ...ctxExtra }) }
     }
     const x = chart.compareKey ? byKey.get(chart.compareKey) : undefined
     if (chart.type === 'scatter' && m && x) {
       const cv = chart.colorKey ? byKey.get(chart.colorKey) ?? null : null
       const data = scatterData(sel, x.index, m.index, chart.xScale, chart.yScale, { transformX: chart.transformCompare, transformY: chart.transformMeasure, colorVar: cv?.index ?? null })
-      return { kind: 'chart' as const, ...scatterOption(data, transformedVariable(x, chart.transformCompare), transformedVariable(m, chart.transformMeasure), chart, { dark, highlight: new Set(), subtitle, colorTitle: cv ? label(cv) : null }) }
+      return { kind: 'chart' as const, ...scatterOption(data, transformedVariable(x, chart.transformCompare), transformedVariable(m, chart.transformMeasure), chart, { dark, highlight: new Set(), subtitle, colorTitle: cv ? label(cv) : null, ...ctxExtra }) }
     }
     const cols = (chart.tableColumns.length ? chart.tableColumns : [chart.measureKey, chart.compareKey, chart.groupKey]).filter((k): k is string => !!k).map((k) => byKey.get(k)).filter((v): v is NonNullable<typeof v> => !!v)
     return { kind: 'table' as const, sel, cols }
-  }, [snap, view, chart, dark])
-  useImperativeHandle(ref, () => ({ svg: () => (built?.kind === 'chart' ? chartRef.current?.svg() ?? null : null) }), [built])
+  }, [snap, view, shown])
+  const built = useMemo(() => make(dark, false), [make, dark])
+  useImperativeHandle(ref, () => ({
+    svg: () => (built?.kind === 'chart' ? chartRef.current?.svg() ?? null : null),
+    exportSvg: () => {
+      const b = make(false, true)
+      if (!b || b.kind !== 'chart') return null
+      const w = Math.max(width, b.minWidth)
+      const h = Math.max(240, b.height ?? height)
+      return { svg: renderOptionSvg(b.option, w, h), width: w, height: h, background: shown.style.background === 'black' ? '#0b0f17' : '#ffffff' }
+    }
+  }), [built, make, width, height, shown])
   if (err) return <div className="empty small">{err}</div>
   if (!built) return <div className="empty"><Loader2 className="spin" /></div>
   return (
@@ -408,7 +452,7 @@ const ViewChart = forwardRef<CardHandle, { view: ViewRecord; style: ChartStyle |
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
-export function composeBoardSvg(board: BoardRecord, views: ViewRecord[], refs: Map<string, CardHandle>): string {
+export function composeBoardSvg(board: BoardRecord, views: ViewRecord[], refs: Map<string, CardHandle>, forExport = false): string {
   const cards = board.layout.cards
   const pad = 24
   const minX = Math.min(...cards.map((c) => c.x), 0)
@@ -430,7 +474,7 @@ export function composeBoardSvg(board: BoardRecord, views: ViewRecord[], refs: M
       const v = viewName.get(c.viewId ?? '')
       parts.push(`<text x="12" y="24" font-size="13" font-weight="650" fill="#111827">${esc(v?.name ?? 'Missing view')}</text>`)
       if (v) parts.push(`<text x="${c.w - 12}" y="24" font-size="10.5" text-anchor="end" fill="#6b7280">dataset v${v.datasetVersionNumber} · metadata rev. ${v.metadataVersion}</text>`)
-      const svg = refs.get(c.id)?.svg()
+      const svg = forExport ? refs.get(c.id)?.exportSvg()?.svg : refs.get(c.id)?.svg()
       if (svg) {
         const inner = svg.replace(/^<\?xml[^>]*>\s*/, '').replace(/^<svg/, `<svg x="6" y="${HEADER + 18}"`)
         parts.push(inner)

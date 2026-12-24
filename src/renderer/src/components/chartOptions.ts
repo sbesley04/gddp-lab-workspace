@@ -22,6 +22,8 @@ export interface BuildCtx {
   subtitle: string
   /** Label of the colour-by covariate, shown at the start of the legend. */
   colorTitle?: string | null
+  /** Draw without participant identifiers (heatmap row labels), for images that leave the app. */
+  hideParticipantIds?: boolean
 }
 
 export interface Built {
@@ -590,7 +592,7 @@ export function heatmapOption(h: HeatmapData, vars: VariableInfo[], chart: FullC
       }
     },
     xAxis: { type: 'category', data: cols, position: 'top', ...axis(p, style), splitLine: { show: false }, axisLabel: { ...axis(p, style).axisLabel, rotate: 45, interval: 0, show: cols.length <= 80, width: 120, overflow: 'truncate' } },
-    yAxis: { type: 'category', data: h.participantIds, inverse: true, ...axis(p, style), splitLine: { show: false }, axisLabel: { ...axis(p, style).axisLabel, interval: h.rows.length <= 60 ? 0 : 'auto', fontSize: style.fontSize - 2 } },
+    yAxis: { type: 'category', data: h.participantIds, inverse: true, ...axis(p, style), splitLine: { show: false }, axisLabel: { ...axis(p, style).axisLabel, show: !ctx.hideParticipantIds, interval: h.rows.length <= 60 ? 0 : 'auto', fontSize: style.fontSize - 2 } },
     visualMap: divergingMap(-Z_CLIP, Z_CLIP, p, style, [`+${Z_CLIP} SD`, `−${Z_CLIP} SD`]),
     series: [
       { type: 'heatmap', data: cells, itemStyle: { borderColor: 'transparent' } },

@@ -117,6 +117,36 @@ export const EChart = forwardRef<EChartHandle, Props>(function EChart({ option, 
   return <div ref={host} className="chart-host" role="img" aria-label={ariaLabel} style={{ height: height ?? undefined, minWidth: minWidth || undefined }} />
 })
 
+/** Draws an option offscreen at a given size and returns the SVG; nothing on screen changes. */
+export function renderOptionSvg(option: EChartsCoreOption, width: number, height: number): string {
+  const el = document.createElement('div')
+  const c = echarts.init(el, undefined, { renderer: 'svg', width, height, ssr: false })
+  try {
+    c.setOption({ ...(option as object), animation: false }, { notMerge: true })
+    return (c as any).renderToSVGString() as string
+  } finally {
+    c.dispose()
+  }
+}
+
+/** Rasterises an SVG to a PNG data URL on a solid background. */
+export async function svgToPng(svg: string, width: number, height: number, scale: number, background: string): Promise<string> {
+  const img = new Image()
+  await new Promise<void>((res, rej) => {
+    img.onload = () => res()
+    img.onerror = () => rej(new Error('Could not rasterise the chart'))
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+  })
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.round(width * scale)
+  canvas.height = Math.round(height * scale)
+  const ctx = canvas.getContext('2d')!
+  ctx.fillStyle = background
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+  return canvas.toDataURL('image/png')
+}
+
 export function cssVar(name: string, fallback = '#000') {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback
 }

@@ -151,6 +151,33 @@ test('import, select, save, export, back up — all offline', async () => {
   expect(svgText).toContain('E2E board')
   expect((svgText.match(/<svg/g) ?? []).length).toBe(3) // board + two embedded charts
   await page.screenshot({ path: join(shots, '03b-board.png') })
+  // Notebook package: a folder with each chart's image, data and Python code, and one notebook
+  const pkgDir = join(work, 'board-package')
+  await mockDialogs(app, { save: [pkgDir] })
+  await page.getByRole('button', { name: 'Download board' }).click()
+  await page.getByTestId('board-export-notebook').click()
+  const dlg = page.getByTestId('board-export-dialog')
+  await expect(dlg.locator('tbody tr')).toHaveCount(2)
+  for (const box of await dlg.getByRole('checkbox').all()) await box.check() // confirm any quasi-identifier the charts use
+  await page.getByTestId('board-export-go').click()
+  await expect(page.getByText(/Exported 2 chart\(s\) to the folder/)).toBeVisible()
+  await expect(dlg).toHaveCount(0)
+  const pkgManifest = JSON.parse(readFileSync(join(pkgDir, 'manifest.json'), 'utf8'))
+  expect(pkgManifest.charts).toHaveLength(2)
+  const pkgFiles = pkgManifest.files.map((f: { name: string }) => f.name)
+  expect(pkgFiles).toContain('board.png')
+  expect(pkgFiles.filter((f: string) => /^charts\/\d\d-.+\.png$/.test(f))).toHaveLength(2)
+  expect(pkgFiles.filter((f: string) => /^charts\/\d\d-.+\.py$/.test(f))).toHaveLength(2)
+  expect(pkgFiles.filter((f: string) => /^data\/\d\d-.+\.csv$/.test(f))).toHaveLength(2)
+  for (const f of pkgManifest.files) {
+    const bytes = readFileSync(join(pkgDir, f.name))
+    expect(createHash('sha256').update(bytes).digest('hex')).toBe(f.sha256)
+    if (f.name.endsWith('.png')) expect(bytes.byteLength).toBeGreaterThan(5000) // a drawn chart, not an empty canvas
+    else expect(bytes.toString('utf8')).not.toMatch(/DEMO-\d\d/)
+  }
+  const nb = JSON.parse(readFileSync(join(pkgDir, pkgFiles.find((f: string) => f.endsWith('.ipynb'))), 'utf8'))
+  expect(nb.cells.filter((c: { cell_type: string }) => c.cell_type === 'code')).toHaveLength(2)
+  expect(nb.cells.filter((c: { attachments?: object }) => c.attachments)).toHaveLength(2)
   await page.getByRole('button', { name: 'Explore data' }).first().click()
   await page.getByRole('button', { name: 'Distribution' }).click()
 

@@ -81,7 +81,7 @@ Not validated because not built: paired tests, repeated-measures models, covaria
 
 ## Known gaps in the evidence
 
-- `npm run test:reference` (the real-workbook check, counts only) was last run before the 2026-11-19 work. The packaged self-test passes in CI on macOS and Windows for the current source, and was run by hand on a macOS build; installers were not built.
+- `npm run test:reference` (the real-workbook check, counts only) was last run before the 2026-11-19 work. The packaged self-test passes in CI on macOS and Windows for the 0.5.0 installers, and was run by hand on the macOS one.
 - The Windows install wizard has not been run by hand.
 - The largest dataset tested is synthetic: 4,800 rows by 300 columns (`tests/performance.test.ts`). Calculations are fast at that size; importing takes about 8 seconds and opening the dataset about 3. Drawing at that size is not tested, and all computation runs in the window's own thread.
 - The whole-window error boundary is untested.

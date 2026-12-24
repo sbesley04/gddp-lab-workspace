@@ -315,8 +315,13 @@ Not done: journal-specific templates, TIFF or EPS files, reference management, f
 
 | Check | Result |
 | --- | --- |
-| `npm run typecheck`, `npm test`, and `npm run e2e` at the normal and the smallest window size | Clean; 358 of 358 unit tests; 21 of 21 UI tests at each size. On a busy computer the area-selection test once ran out of its time limit, now longer, and the speed tests missed their limits; run on their own, both pass |
+| `npm run typecheck`, `npm test`, and `npm run e2e` at the normal and the smallest window size | Clean; 358 of 358 unit tests; 21 of 21 UI tests at each size. In an earlier run on a very busy computer the area-selection test ran out of time (its limit is now longer) and two speed tests missed their limits; both passed when repeated |
+| `npm run reference:check` | R reproduces all three reference files |
 | A synthetic project made with the 0.4.0 source, with a saved view and a recorded analysis, opened in 0.5.0 | Rows, values, variables, saved view, register entry and source file are identical; the records verify; the copy `workspace.sqlite.before-schema-5.bak` is kept. 0.4.0 then refuses the project and says to update the app |
+| GitHub build of commit `3d99a25`, started by hand (run 51646091993) | Passed on Mac and Windows. Unit tests: 338 of 358 on each; the other 20 draw notebook charts with Python libraries that GitHub's machines lack, and pass locally. UI tests (Mac, smallest window): 21 of 21 |
+| Mac DMG from that run | Universal app, version 0.5.0, code seal valid, fuses set. `--self-test` 12 of 12 natively and under Rosetta on GitHub, and 12 of 12 natively again on the downloaded file |
+| Windows setup file from that run | Installed silently on GitHub's Windows machine, fuses set, `--self-test` 12 of 12, uninstalled cleanly |
+| Files kept for publishing | The two files from that run, with `SHA256SUMS.txt` checked |
 
 Not done: no physical Intel Mac; the Windows install wizard has not been clicked through by hand; `npm run test:reference` (the real-workbook check) was not run.
 

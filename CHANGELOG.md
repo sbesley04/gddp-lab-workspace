@@ -8,6 +8,8 @@ What changed in each version, newest first. [docs/STATUS.md](docs/STATUS.md) rec
 
 - Importing an updated workbook with **Carry curator metadata** ticked now also carries formatting decisions: a colour a curator confirmed as a QC warning, or rejected, is read the same way in the new version, so the review is not repeated on every import. A colour the legend now reads differently is left for review. Exclusions of single values are still not carried.
 
+- **Legend profiles.** Under **Data quality → Formatting & QC**, **Save legend profile** writes this version's formatting decisions (which colours are QC warnings, which are not) to a small file, and **Apply legend profile** records them in another project or import, after a preview. Only colours read exactly the same way are decided, a decision a curator already made is kept, and each recorded decision names the file. The file holds colours and decisions only: no values, IDs, reasons or names.
+
 ### Fixes
 
 - A save that failed at the last step (another program reading the project file, a full disk) left the project unable to save anything else until the app was restarted, and lost that edit. The failed save is now undone cleanly and later saves work.

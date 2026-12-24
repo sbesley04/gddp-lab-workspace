@@ -21,8 +21,8 @@
 
 ## Current test inventory
 
-- `npm test`: 300 Vitest tests in 34 files, all on synthetic data (including 51 for the MCP server, 31 of them adversarial disclosure checks, 13 for the statistical guardrails, 6 for record integrity, 6 property tests for the selection engine, 3 for the performance budget and 7 for the lab-release script). The performance test imports a large synthetic file, so the run takes about 15 seconds.
-- `npm run e2e`: Playwright, 19 tests. The full UI workflow, `--self-test` and `--verify-project` while the app is open (`e2e/standalone.spec.ts`), the confirm dialog, unsaved-changes and double-submit guards and filter validation (`e2e/guards.spec.ts`), area selection on the scatter chart (`e2e/brush.spec.ts`), the comparison of two imports (`e2e/versions.spec.ts`), a REDCap export and data dictionary (`e2e/redcap.spec.ts`), the accessibility checks (`e2e/accessibility.spec.ts`), chart downloads (`e2e/charts.spec.ts`), the tour, wide table, PCA and many-measures views (`e2e/tour-table.spec.ts`), the statistical guardrails, the record check and the error boundary (`e2e/guardrails.spec.ts`), and screenshots of every screen in light and dark mode.
+- `npm test`: 305 Vitest tests in 35 files, all on synthetic data (including 51 for the MCP server, 31 of them adversarial disclosure checks, 13 for the statistical guardrails, 6 for record integrity, 6 property tests for the selection engine, 3 for the performance budget and 7 for the lab-release script). The performance test imports a large synthetic file, so the run takes about 15 seconds.
+- `npm run e2e`: Playwright, 20 tests. The full UI workflow, `--self-test` and `--verify-project` while the app is open (`e2e/standalone.spec.ts`), the confirm dialog, unsaved-changes and double-submit guards and filter validation (`e2e/guards.spec.ts`), area selection on the scatter chart (`e2e/brush.spec.ts`), the comparison of two imports (`e2e/versions.spec.ts`), a REDCap export and data dictionary (`e2e/redcap.spec.ts`), saving and applying a legend profile (`e2e/legendProfile.spec.ts`), the accessibility checks (`e2e/accessibility.spec.ts`), chart downloads (`e2e/charts.spec.ts`), the tour, wide table, PCA and many-measures views (`e2e/tour-table.spec.ts`), the statistical guardrails, the record check and the error boundary (`e2e/guardrails.spec.ts`), and screenshots of every screen in light and dark mode.
 - `npm run reference:check`: regenerates the three R reference files and compares them with the committed ones (needs R with jsonlite and car).
 - `npm run test:reference`: opt-in, local-only checks against the real workbook; expected counts live in a git-ignored file.
 - `--self-test`: packaged-build smoke test. CI runs it on the app installed from the real DMG (natively and under Rosetta) and from the real Windows setup file.
@@ -286,6 +286,17 @@ Not fixed: `Project.open` reads the lock and writes its own later, so two comput
 | --- | --- |
 | `tests/workflow.test.ts` (carry-over test): a colour confirmed as a sample warning in v1 is a curator-confirmed sample warning in v2, citing the carry-over; the v1 cell exclusion is not carried | Passes; fails without the change |
 | Decisions are matched on format key, kind and status, so a colour the new legend reads differently is not decided for the curator | By reading (`carryOver` in `src/main/importService.ts`); no test with a changed legend |
+
+## Unreleased: legend profiles (2026-12-24)
+
+| Check | Result |
+| --- | --- |
+| `tests/legendProfile.test.ts`: a profile holds only decisions in force, with no reasons or authors; malformed files and decisions a curator could not record (an unknown QC category, "reset", a repeated colour, non-UTF-8 text) are refused; the plan decides only exact matches with no decision, keeps a different curator decision and never decides an unresolved font colour | Passes |
+| Same file: a decision saved in one project and applied to another is recorded once, chained and audited, names the profile's SHA-256 and gives the same flags as the first project; applying it again records nothing; integrity verification passes | Passes |
+| `e2e/legendProfile.spec.ts`: reject a colour, save the profile, import a second version without carry-over, preview and apply it through the UI | Passes |
+| Workbooks from another lab with a different legend | Not tested; a profile only decides colours read the same way, so it does not resolve a different legend |
+
+`npm run typecheck` clean, `npm test` 305 of 305, `npm run e2e` 20 of 20.
 
 ## Remaining work
 

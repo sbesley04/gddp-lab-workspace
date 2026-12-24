@@ -20,8 +20,8 @@ All of this uses synthetic data only and needs no study file.
 | --- | --- | --- |
 | 1 | `npm install` | Completes |
 | 2 | `npm run typecheck` | No output |
-| 3 | `npm test` | 300 tests pass |
-| 4 | `npm run e2e` | 19 tests pass |
+| 3 | `npm test` | 305 tests pass |
+| 4 | `npm run e2e` | 20 tests pass |
 | 5 | `npm run reference:check` (needs R 4.3.2 with jsonlite 2.0.0 and car 3.1.3) | "R reproduces all three reference files." |
 | 6 | Packaged app with `--self-test <folder>` | Exit code 0 and `bari-self-test.json` with every step `ok` |
 
@@ -73,6 +73,7 @@ Not validated because not built: paired tests, repeated-measures models, covaria
 | The MCP server returns no identifier, no count below the cell size, and no extremes | `tests/mcp.test.ts` |
 | Two imports are compared by participant, visit and header, with missing never equal to zero | `tests/versionDiff.test.ts`, `e2e/versions.spec.ts` |
 | A data dictionary never sets a unit and never replaces a curator's value | `tests/redcap.test.ts`, `e2e/redcap.spec.ts` |
+| A legend profile decides only colours read the same way, never replaces a curator's decision, and holds no data | `tests/legendProfile.test.ts`, `e2e/legendProfile.spec.ts` |
 | Every control has a name and is reachable with the keyboard | `e2e/accessibility.spec.ts` |
 | `--self-test` and `--verify-project` work while the app is open | `e2e/standalone.spec.ts` |
 | No network request is attempted | `e2e/workflow.spec.ts`, `e2e/guardrails.spec.ts` |

@@ -7,6 +7,7 @@ export const CHANNELS = [
   'curation:editMeta', 'curation:setQuasi', 'curation:setCovariate', 'curation:decideFormat', 'curation:setExclusion', 'curation:nameSegment',
   'curation:setStudyContext', 'curation:getStudyContext', 'curation:history',
   'dictionary:pick', 'dictionary:apply', 'dictionary:discard',
+  'legend:exportProfile', 'legend:pickProfile', 'legend:applyProfile', 'legend:discardProfile',
   'views:list', 'views:save', 'views:get', 'views:delete',
   'export:preview', 'export:write', 'export:chart',
   'analysis:record', 'analysis:list', 'integrity:verify',

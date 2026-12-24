@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import * as Popover from '@radix-ui/react-popover'
-import { Check, MessageSquare, RotateCcw, ThumbsDown, Lock } from 'lucide-react'
+import * as Dialog from '@radix-ui/react-dialog'
+import { Check, MessageSquare, RotateCcw, ThumbsDown, Lock, Download, Upload, X } from 'lucide-react'
 import type { Segment } from '@importer/model'
 import { call } from '../api'
 import { useStore, errorText } from '../store'
@@ -9,6 +10,7 @@ import { ReportView } from '../components/ImportWizard'
 import { INTERP_TEXT, label, shortDate } from '../lib/format'
 import { columnLetter } from '@core/hash'
 import type { VersionDiff } from '@core/versionDiff'
+import type { ProfileOutcome, ProfilePlan } from '@core/legendProfile'
 
 interface FormatGroup {
   groupKey: string
@@ -180,6 +182,7 @@ function Interpretations() {
           Each row groups cells sharing one formatting colour and interpretation. <strong>Matches legend</strong> rows follow the workbook legend exactly. <strong>Needs review</strong> rows only resemble a legend colour. <strong>Unresolved</strong> colours are undocumented and are never excluded automatically. Decisions are recorded as revisions with your reason.
         </p>
       </div>
+      {asOf === null && <LegendProfileBar groups={groups} />}
       <div className="paper card" style={{ padding: 0 }}>
         <div className="table-wrap" style={{ border: 0 }}>
           <table className="data">
@@ -220,6 +223,136 @@ function Interpretations() {
         </div>
       </div>
     </div>
+  )
+}
+
+interface LoadedProfile {
+  token: string
+  fileName: string
+  sha256: string
+  plan: ProfilePlan
+}
+
+/** Save this version's formatting decisions as a legend profile, or apply one saved from another project. */
+function LegendProfileBar({ groups }: { groups: FormatGroup[] }) {
+  const snapshot = useStore((s) => s.snapshot)!
+  const toast = useStore((s) => s.toast)
+  const decided = groups.filter((g) => g.decision).length
+  const [open, setOpen] = useState(false)
+  const [name, setName] = useState('')
+  const [loaded, setLoaded] = useState<LoadedProfile | null>(null)
+  const [busy, run] = useSubmit()
+  const save = () => run(async () => {
+    try {
+      const r = await call<{ name: string; decisions: number; fileName: string } | null>('legend:exportProfile', { datasetVersionId: snapshot.datasetVersionId, name })
+      if (!r) return
+      setOpen(false)
+      toast('success', `Saved ${r.decisions} formatting decision(s) as ${r.fileName}.`)
+    } catch (e) {
+      toast('error', errorText(e))
+    }
+  })
+  const pick = async () => {
+    try {
+      const r = await call<LoadedProfile | null>('legend:pickProfile', { datasetVersionId: snapshot.datasetVersionId })
+      if (r) setLoaded(r)
+    } catch (e) {
+      toast('error', errorText(e))
+    }
+  }
+  return (
+    <div className="row" style={{ gap: 8 }}>
+      <span className="small muted" style={{ flex: 1 }}>A legend profile carries these decisions to another project or import of the same workbook template. It holds colours and decisions only, no data.</span>
+      <Popover.Root open={open} onOpenChange={setOpen}>
+        <Popover.Trigger asChild>
+          <button className="btn sm" disabled={decided === 0} title={decided === 0 ? 'Confirm or reject at least one colour first.' : undefined} data-testid="save-legend-profile"><Download size={13} /> Save legend profile</button>
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content className="popover" sideOffset={6} align="end" style={{ width: 320 }}>
+            <div className="stack" style={{ gap: 10 }}>
+              <strong>Save {decided} decision(s) as a legend profile</strong>
+              <label className="field">
+                Profile name
+                <input className="input" value={name} maxLength={120} placeholder="e.g. Lab QC template" onChange={(e) => setName(e.target.value)} />
+              </label>
+              <p className="small muted" style={{ margin: 0 }}>Reasons, authors and cell addresses are not saved.</p>
+              <button className="btn primary sm" onClick={() => void save()} disabled={busy || !name.trim()}>Choose where to save…</button>
+            </div>
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
+      <button className="btn sm" onClick={() => void pick()} data-testid="apply-legend-profile"><Upload size={13} /> Apply legend profile…</button>
+      {loaded && <LegendProfileDialog loaded={loaded} onClose={() => setLoaded(null)} />}
+    </div>
+  )
+}
+
+const OUTCOME_TEXT: Record<ProfileOutcome, string> = { apply: 'Will be recorded', same: 'Already decided the same way', kept: 'Kept: a curator decided otherwise', absent: 'Not in this version' }
+
+/** Shows what a legend profile would record before anything is written. */
+function LegendProfileDialog({ loaded, onClose }: { loaded: LoadedProfile; onClose: () => void }) {
+  const snapshot = useStore((s) => s.snapshot)!
+  const toast = useStore((s) => s.toast)
+  const [busy, run] = useSubmit()
+  const { plan } = loaded
+  const close = () => {
+    void call('legend:discardProfile', { token: loaded.token }).catch(() => undefined)
+    onClose()
+  }
+  const apply = () => run(async () => {
+    try {
+      const r = await call<{ decisions: number; kept: number }>('legend:applyProfile', { token: loaded.token, datasetVersionId: snapshot.datasetVersionId })
+      await useStore.getState().reloadSnapshot()
+      toast('success', `Legend profile applied: ${r.decisions} decision(s) recorded${r.kept ? `, ${r.kept} curator decision(s) kept` : ''}.`)
+      onClose()
+    } catch (e) {
+      toast('error', errorText(e))
+    }
+  })
+  const order: ProfileOutcome[] = ['apply', 'kept', 'same', 'absent']
+  const items = [...plan.items].sort((a, b) => order.indexOf(a.outcome) - order.indexOf(b.outcome))
+  return (
+    <Dialog.Root open onOpenChange={(o) => { if (!o) close() }}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="dialog-overlay" />
+        <Dialog.Content className="dialog" aria-describedby={undefined} data-testid="legend-profile-dialog">
+          <div className="dialog-head">
+            <Dialog.Title asChild><h2 style={{ flex: 1 }}>Apply legend profile</h2></Dialog.Title>
+            <Dialog.Close className="btn ghost icon" aria-label="Close"><X size={16} /></Dialog.Close>
+          </div>
+          <div className="dialog-body stack">
+            <p className="small muted" style={{ margin: 0 }}>"{plan.name}" · {loaded.fileName} · SHA-256 {loaded.sha256.slice(0, 12)}… · {plan.items.length} decision(s).</p>
+            <div className="callout info">
+              <p className="small" style={{ margin: 0 }}>
+                <strong data-testid="legend-profile-summary">{plan.counts.apply} decision(s) will be recorded.</strong>{' '}
+                Only colours read exactly the same way here (same colour, interpretation and status) are decided. Each is an ordinary revision naming this file, and can be withdrawn like any other.
+                {plan.undecided > 0 && ` ${plan.undecided} group(s) in this version are not in the profile and stay for review.`}
+              </p>
+            </div>
+            <div className="table-wrap" style={{ maxHeight: 300 }}>
+              <table className="data">
+                <thead><tr><th>Format</th><th>Interpretation</th><th>Profile decision</th><th>Cells here</th><th>Outcome</th></tr></thead>
+                <tbody>
+                  {items.map((i, n) => (
+                    <tr key={n}>
+                      <td className="small mono">{i.decision.formatKey}</td>
+                      <td className="small">{KIND_LABEL[i.decision.kind] ?? i.decision.kind} · {INTERP_TEXT[i.decision.status as keyof typeof INTERP_TEXT] ?? i.decision.status}</td>
+                      <td className="small">{i.decision.decision === 'confirm' ? `Confirm${i.decision.asKind ? ` as ${KIND_LABEL[i.decision.asKind]}` : ''}` : 'Reject'}</td>
+                      <td className="num">{i.outcome === 'absent' ? '–' : i.cells}</td>
+                      <td className="small">{OUTCOME_TEXT[i.outcome]}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+              <button className="btn" onClick={close}>Cancel</button>
+              <button className="btn primary" onClick={apply} disabled={busy || plan.counts.apply === 0} data-testid="confirm-legend-profile">Record {plan.counts.apply} decision(s)</button>
+            </div>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   )
 }
 

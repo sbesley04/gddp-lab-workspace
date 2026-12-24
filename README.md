@@ -78,6 +78,7 @@ Projects are protected only by your computer's own login and disk encryption; th
 | Source/QC preservation: theme colours and tints, rich-text headers turned into aliases, threaded comments, legend decoding with exact / needs-review / unresolved statuses, curator decisions | Working |
 | Measurement catalog with append-only metadata revisions, quasi-identifier flags and covariate tags | Working |
 | REDCap files: a record export imports with its own identifier and event columns; a data dictionary fills in labels, definitions, forms and identifier flags as tentative metadata | Working, synthetic files only |
+| Legend profiles: formatting decisions saved to a file and applied, after a preview, to another project or import | Working, synthetic files only |
 | Comparison of two imports of the workbook: rows, participants, measures, changed values and QC flags (nothing is merged) | Working |
 | AND/OR cohort filters with explicit missing handling; QC inclusion policy with impact counts | Working |
 | Distribution (box + all points, or histogram) and two-measure scatter; linked table; forced axis bounds; chart style editor with presets | Working |

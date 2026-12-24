@@ -20,6 +20,7 @@ import { listRegister, recordAnalysis } from './register'
 import { verifyIntegrity } from './integrity'
 import { diffVersions } from '@core/versionDiff'
 import { applyDictionary, planFor, readDictionary, type ParsedDictionary } from './dictionary'
+import { applyLegendProfile, exportLegendProfile, planProfileFor, readLegendProfile, type ParsedProfile } from './legendProfile'
 import { APP_VERSION } from './version'
 import { runSelfTest, abortSelfTest } from './selfTest'
 
@@ -53,6 +54,8 @@ let current: Project | null = null
 const pendingImports = new ProjectTokens<ParsedSource>()
 /** Data dictionaries read and waiting for the researcher to apply or discard them. Bound to the project, like imports. */
 const pendingDictionaries = new ProjectTokens<ParsedDictionary>()
+/** Legend profiles read and waiting to be applied or discarded. Bound to the project, like dictionaries. */
+const pendingProfiles = new ProjectTokens<ParsedProfile>()
 /** Encrypted backups waiting for a passphrase: opaque token to file path, so the renderer never handles the path. */
 const pendingRestores = new Map<string, string>()
 const blockedRequests: { url: string; at: string }[] = []
@@ -71,6 +74,7 @@ const author = () => settings.authorLabel.trim() || null
 function switchProject(next: () => Project | null) {
   pendingImports.clear()
   pendingDictionaries.clear()
+  pendingProfiles.clear()
   if (current) {
     current.close()
     current = null
@@ -256,6 +260,30 @@ const handlers: Partial<Record<ChannelName, Handler>> = {
     return { ...result, project: projectState() }
   },
   'dictionary:discard': (p) => pendingDictionaries.delete(p.token),
+  'legend:exportProfile': async (p) => {
+    const project = requireProject()
+    const safe = p.name.trim().replace(/[\\/:*?"<>|]+/g, '-') || 'legend'
+    const r = await dialog.showSaveDialog(mainWindow!, { title: 'Save legend profile', defaultPath: `${safe}.legend-profile.json`, filters: [{ name: 'Legend profile', extensions: ['json'] }] })
+    if (r.canceled || !r.filePath) return null
+    return { ...exportLegendProfile(project, p.datasetVersionId, p.name, author(), (text) => writeFileSync(r.filePath!, text, 'utf8')), fileName: basename(r.filePath) }
+  },
+  'legend:pickProfile': async (p) => {
+    const project = requireProject()
+    const r = await dialog.showOpenDialog(mainWindow!, { title: 'Choose a legend profile', properties: ['openFile'], filters: [{ name: 'Legend profile', extensions: ['json'] }] })
+    if (r.canceled || !r.filePaths[0]) return null
+    if (statSync(r.filePaths[0]).size > 1024 * 1024) throw new Error('This file is larger than a legend profile should be (1 MB limit).')
+    const parsed = readLegendProfile(new Uint8Array(readFileSync(r.filePaths[0])))
+    const token = pendingProfiles.issue(project.dir, parsed)
+    return { token, fileName: basename(r.filePaths[0]), sha256: parsed.sha256, plan: planProfileFor(project, p.datasetVersionId, parsed) }
+  },
+  'legend:applyProfile': (p) => {
+    const parsed = pendingProfiles.get(current?.dir ?? null, p.token)
+    if (!parsed) throw new Error('This legend profile is no longer loaded. Choose the file again.')
+    const result = applyLegendProfile(requireProject(), p.datasetVersionId, parsed, author())
+    pendingProfiles.delete(p.token)
+    return { ...result, project: projectState() }
+  },
+  'legend:discardProfile': (p) => pendingProfiles.delete(p.token),
   'boards:list': () => boards.listBoards(requireProject()),
   'boards:get': (p) => boards.getBoard(requireProject(), p.id),
   'boards:save': (p) => boards.saveBoard(requireProject(), { ...p, author: author() }),

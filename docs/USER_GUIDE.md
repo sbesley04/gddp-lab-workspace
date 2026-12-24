@@ -158,6 +158,8 @@ The catalog shows each measure's display label, definition, unit, specimen, assa
 - **Formatting & QC.** Cells are grouped by formatting colour and interpretation.
   - **Matches legend:** exact legend colour. **Needs review:** close to a legend QC colour but not identical. **Unresolved:** the colour is undocumented.
   - **Confirm** or **Reject** a group with a reason. Rejected formatting is kept but no longer treated as a QC flag.
+  - **Save legend profile** writes the decisions in force to a `.legend-profile.json` file, under a name you give it. It holds colours, interpretations and decisions only: no values, participant IDs, reasons or names.
+  - **Apply legend profile** reads such a file and shows, for each of its decisions, whether it will be recorded, is already in force, is kept because a curator decided otherwise, or does not apply to this version. Only a colour read exactly the same way here (same colour, interpretation and status) is decided, so a profile helps most between imports of the same workbook template. Each decision is an ordinary revision naming the file and can be withdrawn like any other.
 - **Flag map.** Shows where flags fall, by participant and column.
 - **Import checks.** The full validation report and the decoded legend.
 - **Column groups.** Groups detected from header borders. Confirm or rename them.
